@@ -138,6 +138,10 @@ test("tables: 2 to 6 players, the RL agent at tables of up to four", () => {
 });
 
 test("the daily challenge is the same everywhere, one per UTC day", () => {
+  // Daily #1 is launch day; changing it would change every daily's game and break shared links.
+  assert.equal(new Date(DAILY_START).toISOString(), "2026-12-17T00:00:00.000Z");
+  assert.equal(dailyDate(1), "2026-12-17");
+  assert.equal(dailySeed(1), 1396285709); // the seeds must not drift either
   assert.equal(dailyNumber(DAILY_START), 1);
   assert.equal(dailyNumber(DAILY_START + 86_400_000 - 1), 1);
   assert.equal(dailyNumber(DAILY_START + 2 * 86_400_000 + 5), 3);

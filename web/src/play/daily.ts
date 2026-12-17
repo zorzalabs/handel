@@ -3,7 +3,9 @@
 // and two heuristic bots.
 import type { Seat } from "./game.js";
 
-export const DAILY_START = Date.UTC(2026, 11, 17); // Daily #1
+/** Daily #1: Dec 17, 2026 (UTC), the day the play page went live. Never change it: every daily's
+ * game, and every shared ?daily= link, depends on it. */
+export const DAILY_START = Date.UTC(2026, 11, 17);
 const DAY = 86_400_000;
 
 /** The daily number for a moment in time (UTC days since DAILY_START, from 1). */
