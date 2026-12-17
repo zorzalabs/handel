@@ -8,7 +8,9 @@ import { bareClone } from "../engine/rollout.js";
 import { toSnapshot } from "../engine/snapshot.js";
 import { Phase, type GameEvent, type GameState } from "../engine/state.js";
 import { Policy } from "../rl/policy.js";
-import { PlayGame, SEAT_DESCRIPTIONS, type Reason, type SaveData, type Seat, type Step } from "./game.js";
+import { MAX_RL_PLAYERS, PlayGame, SEAT_DESCRIPTIONS, type Reason, type SaveData, type Seat, type SeatKind, type Step } from "./game.js";
+import { dailyDate, dailyNumber, dailySeats, dailySeed } from "./daily.js";
+import { parseStats, record, shareLink, shareText, summarize, tableKey, type GameSummary, type Stats } from "./results.js";
 import { KEY_EVENTS, eventText, fl, pct, setsCompleted, space } from "./text.js";
 
 interface WinChart { setNow(round: number): void }
@@ -22,15 +24,32 @@ declare global {
 const SAVE_KEY = "handel-play/v1";
 const SPEED_KEY = "handel-play/speed";
 const THEME_KEY = "handel-play/theme";
+const STATS_KEY = "handel-play/stats";
 const DELAYS: Record<string, number> = { slow: 1500, normal: 750, fast: 250, instant: 0 };
 const ROLLOUTS = 200; // per point of the win-probability chart
-const SEATS: Seat[] = [
-  { kind: "human", name: "You" }, { kind: "rl", name: "RL agent" },
-  { kind: "heuristic", name: "Heuristic 1" }, { kind: "heuristic", name: "Heuristic 2" },
-];
+const OPPONENT_KINDS: SeatKind[] = ["rl", "heuristic", "heuristic_notrade", "always_buy", "random"];
+const KIND_NAMES: Record<SeatKind, string> = { human: "You", rl: "RL agent", heuristic: "Heuristic", heuristic_notrade: "No-trade bot",
+  always_buy: "Buyer bot", random: "Random bot" };
+const KIND_LABELS: Record<SeatKind, string> = { human: "You", rl: "RL agent", heuristic: "Heuristic bot",
+  heuristic_notrade: "Heuristic bot, never trades", always_buy: "Always-buy bot (never trades)", random: "Random bot" };
+const DEFAULT_KINDS: SeatKind[] = ["human", "rl", "heuristic", "heuristic"];
+
+/** Seats from kinds, named "Heuristic 1", "Heuristic 2" when a kind appears more than once. */
+function seatsOf(kinds: readonly SeatKind[]): Seat[] {
+  const count = (k: SeatKind) => kinds.filter((x) => x === k).length;
+  const seen = new Map<SeatKind, number>();
+  return kinds.map((k) => {
+    const n = (seen.get(k) ?? 0) + 1;
+    seen.set(k, n);
+    return { kind: k, name: count(k) > 1 ? `${KIND_NAMES[k]} ${n}` : k === "heuristic" ? "Heuristic bot" : KIND_NAMES[k] };
+  });
+}
+/** "Dec 17, 2026" for daily `n` (the UTC date, in the reader's language). */
+const dayText = (n: number) => new Date(dailyDate(n) + "T12:00:00Z").toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
+const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
 
 type Verdict = "accepted" | "declined" | "countered";
-interface Line { round: number; p: number; text: string; cls: string }
+interface Line { round: number; p: number; text: string; cls: string; reason?: Reason }
 interface Outcome { offer: TradeOffer; by: number; verdict: Verdict; reason: Reason | null; counter: TradeOffer | null }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -74,59 +93,120 @@ const S = {
   requested: new Set<number>(),
   cells: [] as { c: HTMLElement; houses: HTMLElement; tokens: HTMLElement; owner: HTMLElement | null }[],
   composer: { mode: "propose" as "propose" | "counter", partner: -1 },
+  daily: null as number | null, // the daily challenge's number, when this game is one
+  recorded: false, // this finished game is in the stats
+  restoring: false, // replaying a saved game: no chart requests, no saves
+  summary: null as GameSummary | null,
+  stats: null as unknown as Stats,
+  setupKinds: [...DEFAULT_KINDS],
 };
 
 // --- start, save, restore -----------------------------------------------------------------
 
 async function init(): Promise<void> {
+  S.stats = parseStats(localStorage.getItem(STATS_KEY));
   bindControls();
   const res = await fetch("models/handel_rl_final.bin");
   if (!res.ok) throw new Error(`could not load the RL agent's weights (HTTP ${res.status})`);
   S.policy = Policy.fromBytes(await res.arrayBuffer());
-  S.worker = new Worker("winprob.js", { type: "module" });
-  S.worker.onmessage = (e: MessageEvent<{ round: number; p: number[] }>) => addPoint(e.data.round, e.data.p);
-  // ?seed=N starts a new game with that seed (for tests and for sharing a starting position).
-  const params = new URLSearchParams(location.search);
-  const wanted = params.has("seed") ? Number(params.get("seed")) : NaN;
-  if (params.has("seed")) history.replaceState(null, "", location.pathname);
-  const saved = Number.isInteger(wanted) && wanted >= 0 ? null : readSave();
-  let restored = false;
-  if (saved) {
-    try {
-      S.game = PlayGame.restore(saved, S.policy);
-      S.timeline = saved.timeline ?? [];
-      restored = true;
-    } catch (err) {
-      console.warn("the saved game could not be restored; starting a new one", err);
-    }
+  newWorker();
+  const linked = linkedGame();
+  if (location.search) history.replaceState(null, "", location.pathname);
+  const saved = readSave();
+  const sameGame = (d: SaveData | null, l: Wanted) => !!d && d.seed === l.seed && (d.daily ?? null) === l.daily
+    && JSON.stringify(d.seats) === JSON.stringify(l.seats);
+  const inProgress = !!saved && saved.moves.length > 0 && !saved.recorded;
+  if (linked && !sameGame(saved, linked)
+    && (!inProgress || confirm("Open the linked game? The game in progress in this browser will be lost."))) {
+    startGame(linked.seed, linked.seats, linked.daily);
+  } else if (!saved || !restoreGame(saved)) {
+    const today = dailyNumber();
+    if (S.stats.daily[today]) startGame(randomSeed(), seatsOf(DEFAULT_KINDS), null);
+    else startGame(dailySeed(today), dailySeats(today), today);
   }
-  if (!restored) startGame(Number.isInteger(wanted) && wanted >= 0 ? wanted : undefined);
-  else {
-    buildBoard();
-    buildPlayers();
-    S.lines = [];
-    $("panel-log").replaceChildren();
-    for (const e of S.game.state.log!) addEventLine(e);
-    addInfo("Game restored from this browser.");
-  }
-  requestPoint();
   render();
   loop();
 }
 
-function startGame(seed = crypto.getRandomValues(new Uint32Array(1))[0] >>> 1): void {
-  clearTimeout(S.timer);
-  S.game = new PlayGame(seed, SEATS, S.policy);
-  S.timeline = [];
+interface Wanted { seed: number; seats: Seat[]; daily: number | null }
+
+/** The game the address asks for: ?daily=N, or ?seed=N with optional &seats=you,rl,heuristic,... */
+function linkedGame(): Wanted | null {
+  const q = new URLSearchParams(location.search);
+  if (q.has("daily")) {
+    const n = Number(q.get("daily"));
+    if (Number.isInteger(n) && n >= 1 && n <= dailyNumber()) return { seed: dailySeed(n), seats: dailySeats(n), daily: n };
+    return null;
+  }
+  if (!q.has("seed")) return null;
+  const seed = Number(q.get("seed"));
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return null;
+  let kinds = DEFAULT_KINDS;
+  if (q.has("seats")) {
+    const ks = q.get("seats")!.split(",").map((k) => (k === "you" ? "human" : k)) as SeatKind[];
+    if (ks.every((k) => k in KIND_NAMES) && !seatProblem(ks)) kinds = ks;
+  }
+  return { seed, seats: seatsOf(kinds), daily: null };
+}
+
+function newWorker(): void {
+  S.worker?.terminate();
+  S.worker = new Worker("winprob.js", { type: "module" });
+  S.worker.onmessage = (e: MessageEvent<{ round: number; p: number[] }>) => addPoint(e.data.round, e.data.p);
   S.requested.clear();
+}
+
+function resetView(): void {
+  clearTimeout(S.timer);
+  S.timer = 0;
   S.lines = [];
   S.outcome = null;
   S.skipping = false;
+  S.view = null;
+  S.held = null;
+  S.heldEvents = [];
+  S.summary = null;
   $("panel-log").replaceChildren();
+}
+
+/** Rebuild a saved game, its log and its opponents' reasons included. False if the save does not replay. */
+function restoreGame(saved: SaveData): boolean {
+  try {
+    const g = PlayGame.begin(saved, S.policy);
+    S.game = g;
+    resetView();
+    S.daily = saved.daily ?? null;
+    S.recorded = !!saved.recorded;
+    S.timeline = saved.timeline ?? [];
+    buildBoard();
+    buildPlayers();
+    S.restoring = true;
+    for (const e of g.opening) addEventLine(e);
+    g.replay(saved.moves, (step) => absorb(step, step.events));
+    S.restoring = false;
+    addInfo("Game restored from this browser.");
+    if (g.over) finishGame(false);
+    requestPoint();
+    return true;
+  } catch (err) {
+    S.restoring = false;
+    console.warn("the saved game could not be restored; starting a new one", err);
+    return false;
+  }
+}
+
+function startGame(seed: number, seats: Seat[], daily: number | null): void {
+  newWorker();
+  S.game = new PlayGame(seed, seats, S.policy);
+  resetView();
+  S.daily = daily;
+  S.recorded = false;
+  S.timeline = [];
   buildBoard();
   buildPlayers();
+  if (daily) addInfo(`Daily challenge #${daily} (${dayText(daily)}): the same game for everyone today. Your first try counts in your stats.`);
   // The game opens with the first player's roll already made; if that is the human, hold it.
-  const log = S.game.state.log!;
+  const log = S.game.opening;
   const k = log.findIndex((e) => e.ev === "roll" && e.p === S.game.human);
   if (k >= 0) {
     for (const e of log.slice(0, k)) addEventLine(e);
@@ -134,7 +214,6 @@ function startGame(seed = crypto.getRandomValues(new Uint32Array(1))[0] >>> 1): 
     start.players.forEach((pl) => { pl.pos = 0; pl.cash = start.config.starting_cash; });
     S.view = start;
     S.heldEvents = log.slice(k);
-    S.held = null;
   } else for (const e of log) addEventLine(e);
   save();
   requestPoint();
@@ -148,7 +227,9 @@ function readSave(): SaveData | null {
 }
 
 function save(): void {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S.game.save(S.timeline))); } catch { /* storage full or blocked */ }
+  if (S.restoring) return;
+  const extra = { ...(S.daily ? { daily: S.daily } : {}), ...(S.recorded ? { recorded: true } : {}) };
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S.game.save(S.timeline, extra))); } catch { /* storage full or blocked */ }
 }
 
 // --- the game loop ------------------------------------------------------------------------
@@ -167,6 +248,7 @@ function loop(): void {
     const g = S.game;
     if (g.over || g.waiting) {
       S.skipping = false;
+      if (g.over && !S.recorded) finishGame(true);
       save();
       render();
       return;
@@ -219,14 +301,14 @@ function absorb(step: Step, events: GameEvent[]): boolean {
   for (const e of events) shown = addEventLine(e) || shown;
   const g = S.game;
   const why = step.reason && step.action.type !== "EndTurn";
-  if (why) { addLine({ round: g.state.round, p: step.player, text: step.reason!.text, cls: "why" }); shown = true; }
+  if (why) { addLine({ round: g.state.round, p: step.player, text: step.reason!.text, cls: "why", reason: step.reason! }); shown = true; }
   if (step.answered && step.answered.proposer === g.human && !step.human) {
     const t = step.action.type;
     S.outcome = { offer: step.answered, by: step.player, reason: step.reason,
       verdict: t === "AcceptTrade" ? "accepted" : t === "CounterTrade" ? "countered" : "declined",
       counter: t === "CounterTrade" ? (step.action as { offer: TradeOffer }).offer : null };
   }
-  if (step.events.length === events.length) requestPoint();
+  if (step.events.length === events.length && !S.restoring) requestPoint();
   return shown;
 }
 
@@ -234,6 +316,7 @@ function absorb(step: Step, events: GameEvent[]): boolean {
 
 /** Ask the worker for the current round's win probabilities (once per round). */
 function requestPoint(): void {
+  if (S.restoring) return;
   const s = S.game.state;
   if (S.game.over || S.requested.has(s.round) || S.timeline.some((t) => t.round === s.round)) return;
   S.requested.add(s.round);
@@ -266,8 +349,9 @@ function addLine(line: Line): void {
   const prev = S.lines[S.lines.length - 2];
   if (!prev || prev.round !== line.round) log.append(el("div", "muted small", `Round ${line.round + 1}`));
   if (line.cls === "why") {
-    const note = el("div", "note" + (S.game.seats[line.p]?.kind === "rl" ? " rl" : ""));
-    note.append(el("p", "", line.text));
+    const note = el("div", "note" + (S.game.seats[line.p]?.kind === "rl" ? " rl" : line.reason?.voice ? " voice" : ""));
+    if (line.reason?.voice) note.append(badge(line.p), " ", voiceEl(line.reason));
+    else note.append(el("p", "", line.text));
     log.append(note);
   } else {
     const row = el("div", "ev");
@@ -275,7 +359,7 @@ function addLine(line: Line): void {
     row.append(el("span", "", line.text));
     log.append(row);
   }
-  log.scrollTop = log.scrollHeight;
+  if (!S.restoring) log.scrollTop = log.scrollHeight;
 }
 
 // --- board and players ----------------------------------------------------------------------
@@ -379,11 +463,12 @@ function render(): void {
   const s = S.view ?? g.state;
   renderBoard(s);
   renderPlayers(s);
-  $("round-label").textContent = g.over ? `Game over · round ${s.round + 1}` : `Round ${s.round + 1}`;
+  $("round-label").textContent = g.over ? `Game over · ${(S.summary ?? summarize(g, S.daily)).rounds} rounds` : `Round ${s.round + 1}`;
   const dice = $("dice");
   dice.replaceChildren();
   if (!S.view && s.last_roll[0]) s.last_roll.forEach((d) => dice.append(el("span", "die", String(d))));
-  $("meta-line").textContent = `Game ${g.seed} · you are P${g.human} · ${g.seats.length} players`;
+  $("meta-line").textContent = (S.daily ? `Daily #${S.daily} · ${dayText(S.daily)}` : `Free play · game ${g.seed}`)
+    + ` · you are P${g.human} · ${g.seats.length} players`;
   renderTurnLine();
   renderActions();
   renderNarration();
@@ -392,7 +477,8 @@ function render(): void {
   renderChart();
   ($("btn-skip") as HTMLButtonElement).disabled = g.over || g.waiting || !!S.view;
   // For tests and for anyone curious in the console.
-  window.__play = { game: g, board: BOARD, timeline: S.timeline, lines: S.lines, outcome: S.outcome, waitingForRoll: !!S.view };
+  window.__play = { game: g, board: BOARD, timeline: S.timeline, lines: S.lines, outcome: S.outcome, waitingForRoll: !!S.view,
+    daily: S.daily, summary: S.summary, stats: S.stats };
 }
 
 function renderTurnLine(): void {
@@ -419,7 +505,7 @@ function renderActions(): void {
   if (g.over) {
     const pl = g.state.players[g.human];
     box.append(el("div", "prompt", pl.bankrupt ? "You went bankrupt." : `You finish with ${fl(netWorth(g.state, g.human))}.`),
-      rowOf(button("New game", "primary", newGameClicked)));
+      rowOf(button("See the results", "primary", () => openEnd()), button("New game…", "", newGameClicked)));
     return;
   }
   if (S.view) {
@@ -520,9 +606,10 @@ function renderNarration(): void {
   const list = $("narration");
   list.replaceChildren();
   for (const line of S.lines.slice(-9)) {
-    const li = el("li", line.cls);
-    if (line.p >= 0 && line.cls !== "why") li.append(badge(line.p));
-    li.append(el("span", "", line.text));
+    const voice = line.reason?.voice;
+    const li = el("li", line.cls + (voice ? " voice" : ""));
+    if (line.p >= 0 && (line.cls !== "why" || voice)) li.append(badge(line.p));
+    li.append(voice ? el("span", "voice-line", voice) : el("span", "", line.text));
     list.append(li);
   }
   list.scrollTop = list.scrollHeight;
@@ -572,8 +659,21 @@ function offerBox(o: TradeOffer, label: string, cls = ""): HTMLElement {
   return box;
 }
 
+/** A bot's line, and the numbers behind it in a "details" toggle. */
+function voiceEl(r: Reason): HTMLElement {
+  const box = el("div", "voice");
+  box.append(el("p", "voice-line", r.voice ?? r.text));
+  if (r.details) {
+    const d = el("details", "numbers");
+    d.append(el("summary", "", "details"), el("p", "", r.details));
+    box.append(d);
+  }
+  return box;
+}
+
 function reasonEl(r: Reason, p: number): HTMLElement {
   const d = el("div", "reason" + (r.options ? " rl-reason" : ""));
+  if (r.voice) { d.append(voiceEl(r)); return d; }
   if (!r.options) { d.textContent = r.text; return d; }
   d.append(el("div", "", `${S.game.seats[p].name}'s top options:`));
   const bars = el("div", "rl-box");
@@ -762,18 +862,159 @@ function renderChart(): void {
 
 // --- controls -----------------------------------------------------------------------------------
 
-function newGameClicked(): void {
+function newGameClicked(): void { openSetup(); }
+
+/** Start a game chosen in the setup dialog or on the end screen (asks first if a game is in progress). */
+function begin(seed: number, seats: Seat[], daily: number | null): void {
   const g = S.game;
   if (g && !g.over && g.moves.length && !confirm("Start a new game? The current one will be lost.")) return;
-  S.worker?.terminate();
-  S.worker = new Worker("winprob.js", { type: "module" });
-  S.worker.onmessage = (e: MessageEvent<{ round: number; p: number[] }>) => addPoint(e.data.round, e.data.p);
-  S.view = null;
-  S.held = null;
-  startGame();
+  startGame(seed, seats, daily);
   render();
   loop();
 }
+
+// --- new game ------------------------------------------------------------------------------------
+
+/** Why a table cannot be played, or "" if it can. */
+function seatProblem(kinds: readonly SeatKind[]): string {
+  if (kinds.filter((k) => k === "human").length !== 1) return "The table needs exactly one seat for you.";
+  if (kinds.length < 2) return "Add at least one opponent.";
+  if (kinds.length > 6) return "At most 5 opponents.";
+  if (kinds.includes("rl") && kinds.length > MAX_RL_PLAYERS) {
+    return `The RL agent was trained for tables of up to ${MAX_RL_PLAYERS} players: remove an opponent or the RL agent.`;
+  }
+  return "";
+}
+
+function openSetup(): void {
+  const today = dailyNumber();
+  const played = S.stats.daily[today];
+  const current = S.daily === today && !S.game.over;
+  $("daily-name").textContent = `Daily challenge #${today}`;
+  $("daily-desc").textContent = `${dayText(today)} · the same game for everyone: you, the RL agent and two heuristic bots; `
+    + `you sit in seat P${dailySeats(today).findIndex((x) => x.kind === "human")}.`;
+  $("daily-status").textContent = current ? "You are playing it now; starting again replays it from the start."
+    : played ? `Played: ${played.won ? "won" : "lost"} in ${played.rounds} rounds. You can play it again; only your first try counts.` : "";
+  ($("setup-form").querySelector<HTMLInputElement>(`input[value="${played || current ? "free" : "daily"}"]`)!).checked = true;
+  S.setupKinds = S.daily ? [...DEFAULT_KINDS] : S.game.seats.map((x) => x.kind);
+  ($("seed-input") as HTMLInputElement).value = String(randomSeed());
+  renderSetup();
+  renderStats();
+  ($("setup") as HTMLDialogElement).returnValue = "";
+  ($("setup") as HTMLDialogElement).showModal();
+}
+
+function renderSetup(): void {
+  const free = (document.querySelector<HTMLInputElement>('input[name="mode"]:checked')?.value ?? "daily") === "free";
+  ($("free-options") as HTMLFieldSetElement).disabled = !free;
+  $("free-options").classList.toggle("dim", !free);
+  const kinds = S.setupKinds;
+  const list = $("seat-list");
+  list.replaceChildren();
+  kinds.forEach((k, i) => {
+    const li = el("li");
+    const row = el("div", "row");
+    row.append(badge(i));
+    if (k === "human") row.append(el("span", "you", "You"));
+    else {
+      const sel = el("select");
+      sel.setAttribute("aria-label", `Seat P${i}`);
+      for (const o of OPPONENT_KINDS) sel.append(new Option(KIND_LABELS[o], o, false, o === k));
+      sel.addEventListener("change", () => { kinds[i] = sel.value as SeatKind; renderSetup(); });
+      row.append(sel);
+    }
+    const up = button("↑", "small ghost", () => { [kinds[i - 1], kinds[i]] = [kinds[i], kinds[i - 1]]; renderSetup(); }, "Move up");
+    const down = button("↓", "small ghost", () => { [kinds[i + 1], kinds[i]] = [kinds[i], kinds[i + 1]]; renderSetup(); }, "Move down");
+    up.disabled = i === 0;
+    down.disabled = i === kinds.length - 1;
+    row.append(up, down);
+    if (k !== "human") {
+      const rm = button("Remove", "small ghost", () => { kinds.splice(i, 1); renderSetup(); });
+      rm.disabled = kinds.length <= 2;
+      row.append(rm);
+    }
+    li.append(row);
+    list.append(li);
+  });
+  ($("add-opponent") as HTMLButtonElement).disabled = kinds.length >= 6;
+  const seed = Number(($("seed-input") as HTMLInputElement).value);
+  const problem = free ? seatProblem(kinds) || (Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff ? "" : "The seed is a whole number from 0.") : "";
+  $("setup-problem").textContent = problem;
+  ($("setup-start") as HTMLButtonElement).disabled = !!problem;
+}
+
+function renderStats(): void {
+  const body = $("stats-body");
+  body.replaceChildren();
+  const tables = Object.entries(S.stats.tables).sort((a, b) => b[1].games - a[1].games);
+  const dailies = Object.values(S.stats.daily);
+  if (!tables.length) { body.append(el("p", "muted small", "No finished games yet.")); return; }
+  const t = el("table", "stats-table");
+  const head = el("tr");
+  for (const [h, c] of [["Opponents", ""], ["Games", "num"], ["Won", "num"], ["Lost", "num"], ["Fastest win", "num"]]) head.append(el("th", c, h));
+  t.append(el("thead"), el("tbody"));
+  t.tHead!.append(head);
+  for (const [key, r] of tables) {
+    const tr = el("tr");
+    tr.append(el("td", "", key), el("td", "num", String(r.games)), el("td", "num", String(r.wins)), el("td", "num", String(r.losses)),
+      el("td", "num", r.bestRounds ? `${r.bestRounds} rounds` : "–"));
+    t.tBodies[0].append(tr);
+  }
+  body.append(t);
+  if (dailies.length) {
+    body.append(el("p", "small", `Daily challenges: ${dailies.length} played, ${dailies.filter((d) => d.won).length} won (first tries).`));
+  }
+}
+
+// --- the end of a game ------------------------------------------------------------------------------
+
+/** Note the result (once per game, in the stats) and show the end screen. */
+function finishGame(show: boolean): void {
+  const g = S.game;
+  S.summary = summarize(g, S.daily);
+  if (!S.recorded) {
+    S.stats = record(S.stats, g.seats, S.summary);
+    try { localStorage.setItem(STATS_KEY, JSON.stringify(S.stats)); } catch { /* storage blocked */ }
+    S.recorded = true;
+    save();
+  }
+  if (show) openEnd();
+}
+
+function openEnd(): void {
+  const g = S.game;
+  const sum = S.summary ?? summarize(g, S.daily);
+  const dlg = $("end") as HTMLDialogElement;
+  dlg.classList.toggle("won", sum.won);
+  const winner = g.seats[sum.winner];
+  $("end-title").textContent = sum.won ? "You win!" : `${winner.name} wins`;
+  $("end-sub").textContent = `${sum.daily ? `Daily #${sum.daily} · ` : ""}${sum.rounds} rounds · `
+    + (sum.reason === "turn_cap" ? "the game hit its turn limit: the highest net worth wins" : "everyone else went bankrupt");
+  const tbody = ($("end-table") as HTMLTableElement).tBodies[0];
+  tbody.replaceChildren();
+  sum.standings.forEach((st, k) => {
+    const tr = el("tr", st.seat === g.human ? "me" : "");
+    const who = el("td");
+    who.append(badge(st.seat), " ", st.name);
+    if (st.out !== null) who.append(" ", el("span", "out", `bankrupt (${ordinal(st.out)} out)`));
+    tr.append(el("td", "", String(k + 1)), who, el("td", "num", fl(st.worth)), el("td", "num", fl(st.cash)), el("td", "num", String(st.properties)));
+    tbody.append(tr);
+  });
+  const text = shareText(sum, g.seats);
+  const link = shareLink(location.origin + location.pathname, g.seed, g.seats, sum.daily);
+  ($("share-text") as HTMLTextAreaElement).value = `${text}\n${link}`;
+  ($("share-link") as HTMLAnchorElement).href = link;
+  $("copy-note").textContent = "";
+  const r = S.stats.tables[tableKey(g.seats)];
+  const first = sum.daily ? S.stats.daily[sum.daily] : null;
+  $("end-stats").textContent = (r ? `Against ${tableKey(g.seats)} in this browser: ${r.games} ${r.games === 1 ? "game" : "games"}, `
+    + `${r.wins} won, ${r.losses} lost.` : "")
+    + (first ? ` Daily #${sum.daily}, first try: ${first.won ? "won" : "lost"} in ${first.rounds} rounds.` : "");
+  dlg.returnValue = "";
+  if (!dlg.open) dlg.showModal();
+}
+
+const ordinal = (n: number) => n + (n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th");
 
 function bindControls(): void {
   const speed = $("speed") as HTMLSelectElement;
@@ -791,6 +1032,33 @@ function bindControls(): void {
     render();
   });
   $("btn-new").addEventListener("click", newGameClicked);
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name="mode"]')) r.addEventListener("change", renderSetup);
+  $("seed-input").addEventListener("input", renderSetup);
+  $("reroll").addEventListener("click", () => { ($("seed-input") as HTMLInputElement).value = String(randomSeed()); renderSetup(); });
+  $("add-opponent").addEventListener("click", () => { S.setupKinds.push("heuristic"); renderSetup(); });
+  $("reset-stats").addEventListener("click", () => {
+    if (!confirm("Reset your results in this browser?")) return;
+    S.stats = parseStats(null);
+    localStorage.removeItem(STATS_KEY);
+    renderStats();
+  });
+  ($("setup") as HTMLDialogElement).addEventListener("close", () => {
+    if (($("setup") as HTMLDialogElement).returnValue !== "start") return;
+    const free = document.querySelector<HTMLInputElement>('input[name="mode"]:checked')?.value === "free";
+    if (!free) { const n = dailyNumber(); begin(dailySeed(n), dailySeats(n), n); return; }
+    if (seatProblem(S.setupKinds)) return;
+    begin(Number(($("seed-input") as HTMLInputElement).value), seatsOf(S.setupKinds), null);
+  });
+  $("copy-share").addEventListener("click", async () => {
+    const text = ($("share-text") as HTMLTextAreaElement).value;
+    try { await navigator.clipboard.writeText(text); $("copy-note").textContent = "Copied."; }
+    catch { ($("share-text") as HTMLTextAreaElement).select(); $("copy-note").textContent = "Press Ctrl+C (⌘C) to copy."; }
+  });
+  ($("end") as HTMLDialogElement).addEventListener("close", () => {
+    const v = ($("end") as HTMLDialogElement).returnValue;
+    if (v === "again") begin(randomSeed(), S.game.seats, null);
+    else if (v === "new") openSetup();
+  });
   const theme = localStorage.getItem(THEME_KEY);
   if (theme) document.documentElement.dataset.theme = theme;
   $("theme-toggle").addEventListener("click", () => {

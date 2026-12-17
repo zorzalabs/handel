@@ -102,6 +102,68 @@
   </form>
 </dialog>
 
+<dialog class="composer setup" id="setup" aria-labelledby="setup-title">
+  <form method="dialog" id="setup-form">
+    <div class="composer-head"><h2 id="setup-title">New game</h2></div>
+    <div class="modes">
+      <label class="mode">
+        <input type="radio" name="mode" value="daily" checked>
+        <span><b id="daily-name">Daily challenge</b>
+          <span class="muted small" id="daily-desc"></span>
+          <span class="small" id="daily-status"></span></span>
+      </label>
+      <label class="mode">
+        <input type="radio" name="mode" value="free">
+        <span><b>Free play</b><span class="muted small">Choose your opponents and your seat; a random game unless you set the seed.</span></span>
+      </label>
+    </div>
+    <fieldset id="free-options">
+      <legend>Table</legend>
+      <ol class="seat-list" id="seat-list"></ol>
+      <div class="row">
+        <button class="btn small" type="button" id="add-opponent">Add an opponent</button>
+        <label class="muted small">Seed <input type="number" id="seed-input" min="0" step="1"></label>
+        <button class="btn small ghost" type="button" id="reroll">New seed</button>
+      </div>
+      <p class="problem" id="setup-problem"></p>
+    </fieldset>
+    <section class="stats-box" aria-labelledby="stats-title">
+      <div class="row spread"><h3 id="stats-title">Your results in this browser</h3>
+        <button class="btn small ghost" type="button" id="reset-stats">Reset</button></div>
+      <div id="stats-body"></div>
+    </section>
+    <div class="composer-foot">
+      <button class="btn ghost" value="cancel" type="submit" id="setup-cancel">Cancel</button>
+      <button class="btn primary" value="start" type="submit" id="setup-start">Start</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="composer end" id="end" aria-labelledby="end-title">
+  <form method="dialog">
+    <div class="composer-head"><h2 id="end-title"></h2><span class="muted" id="end-sub"></span></div>
+    <table class="standings" id="end-table">
+      <thead><tr><th>#</th><th>Player</th><th class="num">Net worth</th><th class="num">Cash</th><th class="num">Properties</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="share">
+      <label for="share-text" class="small muted">Share</label>
+      <textarea id="share-text" readonly rows="2"></textarea>
+      <div class="row">
+        <button class="btn" type="button" id="copy-share" autofocus>Copy</button>
+        <a class="small" id="share-link" href="#">Link to this game</a>
+        <span class="small muted" id="copy-note" aria-live="polite"></span>
+      </div>
+    </div>
+    <p class="small" id="end-stats"></p>
+    <div class="composer-foot">
+      <button class="btn ghost" value="close" type="submit">Look at the board</button>
+      <button class="btn" value="again" type="submit" id="end-again">Same opponents, new game</button>
+      <button class="btn primary" value="new" type="submit">New game…</button>
+    </div>
+  </form>
+</dialog>
+
 <p class="footnote">Unlisted test page. Every move runs in your browser; the game is saved in this browser so a refresh does not lose it.</p>
 <div class="tooltip" id="tooltip" role="status" hidden></div>
 <script src="winchart.js"></script>
