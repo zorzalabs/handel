@@ -44,6 +44,7 @@ import numpy as np
 
 from ..bots import make_bot
 from ..engine.board import BOARD
+from ..fairvalue import rollout_winner
 from ..runner import bot_seed, play_game
 from .actions import NUM_ACTIONS, NUM_PROPOSE_SLOTS
 from .agent import RLAgent
@@ -189,6 +190,13 @@ RL_LINEUPS = [["rl", "heuristic", "heuristic", "heuristic"], ["heuristic", "rl",
               ["random", "heuristic", "rl"]]
 
 
+# Monte Carlo win probabilities (what the play page's chart shows): in the first game of the first
+# ROLLOUT_GAMES lineups with the RL agent, the winners of ROLLOUT_SEEDS rollouts every ROLLOUT_EVERY rounds.
+ROLLOUT_GAMES = 3
+ROLLOUT_EVERY = 20
+ROLLOUT_SEEDS = 16
+
+
 def random_sequences() -> list[dict]:
     out = []
     for seed in RANDOM_SEEDS:
@@ -208,19 +216,32 @@ def record_games(checkpoint: str | Path, bot_games: int = 25, rl_games: int = 10
 
     The RL seat is ``make_rl_seat`` (what tournaments and ``handel-play`` use)
     with the most likely action at every decision. Each game keeps its event
-    log, its result, and for RL seats the actions in the order they were chosen.
+    log and its result. Some RL games also keep ``rollouts``: the winners of
+    ``ROLLOUT_SEEDS`` rollouts (seeds 0, 1, ...) at the start of every
+    ``ROLLOUT_EVERY``-th round.
     """
     games = []
     t0 = time.perf_counter()
     for lineups, count in ((BOT_LINEUPS, bot_games), (RL_LINEUPS, rl_games)):
-        for lineup in lineups:
+        for li, lineup in enumerate(lineups):
             for seed in range(first_seed, first_seed + count):
                 agents = [make_rl_seat(str(checkpoint), bot_seed(seed, i), explain=False) if name == "rl"
                           else make_bot(name, bot_seed(seed, i)) for i, name in enumerate(lineup)]
-                result, state = play_game(agents, seed=seed, record=True)
+                checks: list[dict] = []
+
+                def on_round(s, checks=checks):  # noqa: ANN001, ANN202
+                    if s.round % ROLLOUT_EVERY == 0:
+                        checks.append({"round": s.round, "turn": s.turn,
+                                       "winners": [rollout_winner(s, i) for i in range(ROLLOUT_SEEDS)]})
+
+                with_rollouts = lineups is RL_LINEUPS and li < ROLLOUT_GAMES and seed == first_seed
+                result, state = play_game(agents, seed=seed, record=True, on_round=on_round if with_rollouts else None)
                 d = asdict(result)
                 d.pop("agent_stats", None)
-                games.append({"lineup": lineup, "seed": seed, "result": d, "log": state.log})
+                game = {"lineup": lineup, "seed": seed, "result": d, "log": state.log}
+                if checks:
+                    game["rollouts"] = checks
+                games.append(game)
     return {"random": random_sequences(),
             "board": [{"index": s.index, "name": s.name, "kind": int(s.kind), "group": s.group, "price": s.price,
                        "rents": list(s.rents), "house_cost": s.house_cost, "tax": s.tax} for s in BOARD],

@@ -6,7 +6,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** `lib` is the built module (dist/handel.mjs), `policy` a loaded `Policy`. Returns a report; `failures` empty when all match. */
 export function checkGames(ref, lib, policy) {
-  const { BOARD, PyRandom, RLAgent, botSeed, makeBot, playGame } = lib;
+  const { BOARD, PyRandom, RLAgent, botSeed, makeBot, playGame, rolloutWinner } = lib;
   const failures = [];
   let failureCount = 0;
   const fail = (what, detail) => { failureCount++; if (failures.length < 20) failures.push({ what, ...detail }); };
@@ -32,11 +32,24 @@ export function checkGames(ref, lib, policy) {
   }
 
   // 3. Whole games
-  let events = 0, identical = 0, rlGames = 0, rlIdentical = 0, rlDecisions = 0;
+  let events = 0, identical = 0, rlGames = 0, rlIdentical = 0, rlDecisions = 0, rolloutsCompared = 0;
   const t0 = performance.now();
   for (const g of ref.games) {
     const agents = g.lineup.map((name, i) => (name === "rl" ? new RLAgent(policy, botSeed(g.seed, i), "rl") : makeBot(name, botSeed(g.seed, i))));
-    const { result, state } = playGame(agents, g.seed, undefined, true);
+    // Monte Carlo rollouts from positions in the game: the same winners as Python's.
+    const wanted = new Map((g.rollouts ?? []).map((r) => [r.round, r]));
+    const onRound = wanted.size ? (s) => {
+      const want = wanted.get(s.round);
+      if (!want) return;
+      wanted.delete(s.round);
+      const winners = want.winners.map((_, i) => rolloutWinner(s, i));
+      rolloutsCompared += winners.length;
+      if (s.turn !== want.turn || !same(winners, want.winners)) {
+        fail("rollouts", { lineup: g.lineup, seed: g.seed, round: s.round, got: winners, want: want.winners });
+      }
+    } : undefined;
+    const { result, state } = playGame(agents, g.seed, undefined, true, undefined, onRound);
+    for (const r of wanted.values()) fail("rollouts", { lineup: g.lineup, seed: g.seed, round: r.round, missing: true });
     const hasRl = g.lineup.includes("rl");
     if (hasRl) { rlGames++; rlDecisions += agents.filter((a) => a instanceof RLAgent).reduce((t, a) => t + a.decisions, 0); }
     events += state.log.length;
@@ -56,7 +69,7 @@ export function checkGames(ref, lib, policy) {
   return {
     random_seeds: ref.random.length, board_spaces: ref.board.length,
     games: ref.games.length, games_identical: identical, rl_games: rlGames, rl_games_identical: rlIdentical,
-    rl_decisions: rlDecisions, events_compared: events,
+    rl_decisions: rlDecisions, events_compared: events, rollouts_compared: rolloutsCompared,
     seconds_with_logging: +seconds.toFixed(2), python_seconds_with_logging: +ref.python_seconds.toFixed(2),
     failure_count: failureCount, failures,
   };

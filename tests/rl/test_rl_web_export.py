@@ -75,6 +75,9 @@ def test_reference_games_have_logs_results_and_rl_seats(tmp_path):
     for g in games:
         assert g["log"] and g["result"]["agents"] == g["lineup"]
         assert "agent_stats" not in g["result"]
+    # Monte Carlo rollout winners from positions of the first RL games (the play page's chart method).
+    checks = [r for g in games for r in g.get("rollouts", [])]
+    assert checks and all(len(r["winners"]) == 16 and r["round"] % 20 == 0 for r in checks)
     # RL in every seat of a four-player table.
     four = [g["lineup"] for g in games if "rl" in g["lineup"] and len(g["lineup"]) == 4]
     assert {lineup.index("rl") for lineup in four} == {0, 1, 2, 3}

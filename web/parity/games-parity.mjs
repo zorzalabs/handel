@@ -13,6 +13,6 @@ const report = checkGames(ref, lib, policy);
 report.speed = [speed(lib, policy, ["heuristic", "heuristic", "heuristic", "heuristic"], 200),
   speed(lib, policy, ["rl", "heuristic", "heuristic", "heuristic"], 50)];
 console.log(JSON.stringify(report, null, 2));
-const ok = report.failure_count === 0 && report.games_identical === ref.games.length;
+const ok = report.failure_count === 0 && report.games_identical === ref.games.length && report.rollouts_compared > 0;
 if (!ok) console.error("game parity FAILED");
 process.exit(ok ? 0 : 1);

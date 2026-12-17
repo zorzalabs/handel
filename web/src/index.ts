@@ -14,3 +14,5 @@ export * from "./rl/observation.js";
 export * from "./rl/candidates.js";
 export * from "./rl/trade.js";
 export * from "./rl/agent.js";
+export * from "./engine/snapshot.js";
+export * from "./engine/rollout.js";

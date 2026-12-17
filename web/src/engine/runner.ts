@@ -26,7 +26,7 @@ export interface GameResult {
 }
 
 /** Deterministic, distinct RNG seed for the bot in `seat` of game `gameSeed` (may exceed 2^53: a bigint). */
-export function botSeed(gameSeed: number, seat: number): bigint {
+export function botSeed(gameSeed: number | bigint, seat: number): bigint {
   return BigInt(gameSeed) * 1_000_003n + BigInt(seat) * 7_919n + 1n;
 }
 
@@ -40,10 +40,12 @@ export function isForced(s: GameState, acts: Action[]): boolean {
 
 export class GameAborted extends Error {}
 
+/** Play one game to completion. `onRound` is called with the state each time a new round starts. */
 export function playGame(agents: Agent[], seed = 0, config: GameConfig = DEFAULT_CONFIG, record = false,
-  maxDecisions = 250_000): { result: GameResult; state: GameState } {
+  maxDecisions = 250_000, onRound?: (s: GameState) => void): { result: GameResult; state: GameState } {
   const s = newGame(agents.length, seed, config, record);
   let decisions = 0, proposed = 0, accepted = 0, countered = 0, promised = 0;
+  let lastRound = s.round;
   while (s.phase !== Phase.GAME_OVER) {
     const p = s.decision_player;
     const acts = legalActions(s, p);
@@ -59,6 +61,10 @@ export function playGame(agents: Agent[], seed = 0, config: GameConfig = DEFAULT
       else if (a.type === "AcceptTrade") accepted += 1;
     }
     apply(s, a);
+    if (onRound && s.round !== lastRound && !s.is_over) {
+      lastRound = s.round;
+      onRound(s);
+    }
   }
   const result: GameResult = {
     seed, agents: agents.map((a) => a.name), winner: s.winner, end_reason: s.end_reason, rounds: s.round, turns: s.turn,

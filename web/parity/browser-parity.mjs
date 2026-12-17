@@ -46,6 +46,7 @@ const checks = {
   "no errors": !result.error && errors.length === 0,
   "policy: same action as numpy on every state": result.policy?.ok === true,
   "games: every game identical": g.failure_count === 0 && g.games_identical === g.games && g.games > 0,
+  "rollouts: same winners as Python": g.rollouts_compared > 0 && g.failure_count === 0,
   "page stayed responsive": result.main_thread_max_gap_ms <= MAX_MAIN_THREAD_GAP_MS,
 };
 console.log(JSON.stringify({ chromium: version, wall_ms: Date.now() - t0, checks, errors, result }, null, 2));
