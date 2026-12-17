@@ -1,5 +1,7 @@
 // Builds the play page into dist/play: the page, its styles (the replay viewer's plus its own), the
-// shared win-probability chart, the bundled game code, the rollout worker and the policy weights.
+// shared win-probability chart, the bundled game code, the rollout worker, the policy weights and the
+// social preview image (docs/play-preview.png, made by make-play-preview.mjs). scripts/build_pages.py
+// puts it at /play/ on the site.
 //
 //   node scripts/build-play.mjs [--dev]
 import { build } from "esbuild";
@@ -24,6 +26,7 @@ const copies = [
   [join(repo, "viewer/style.css"), "viewer.css"],
   [join(repo, "viewer/winchart.js"), "winchart.js"],
   [join(web, "public/models/handel_rl_final.bin"), "models/handel_rl_final.bin"],
+  [join(repo, "docs/play-preview.png"), "social-preview.png"],
 ];
 for (const [from, to] of copies) copyFileSync(from, join(out, to));
 console.log(`play page -> ${out}`);
