@@ -19,3 +19,5 @@ export * from "./engine/rollout.js";
 export * from "./play/text.js";
 export * from "./play/game.js";
 export * from "./play/voice.js";
+export * from "./play/daily.js";
+export * from "./play/results.js";

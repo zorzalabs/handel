@@ -61,7 +61,8 @@ test("illegal moves are refused, and every event of a game has a line or is deli
   assert.ok(new Names(["You", "P1"], 0).sv(0, "rolls", "roll") === "You roll");
 });
 
-const { utilityParts, tradeUtility, Phase, MAX_RL_PLAYERS } = lib;
+const { utilityParts, tradeUtility, threshold, Phase, dailyNumber, dailySeed, dailySeats, dailyDate, DAILY_START,
+  summarize, shareText, shareLink, record, emptyStats, tableKey, parseStats, MAX_RL_PLAYERS } = lib;
 
 test("bot voices: the parts of the valuation add up to it, and every answer has a filled-in line", () => {
   const seats = [{ kind: "human", name: "You" }, { kind: "heuristic", name: "Heuristic 1" },
@@ -134,4 +135,42 @@ test("tables: 2 to 6 players, the RL agent at tables of up to four", () => {
   assert.equal(MAX_RL_PLAYERS, 4);
   const six = new PlayGame(1, [h(1), h(2), human, h(3), { kind: "random", name: "R" }, { kind: "always_buy", name: "B" }], policy);
   assert.equal(six.human, 2);
+});
+
+test("the daily challenge is the same everywhere, one per UTC day", () => {
+  assert.equal(dailyNumber(DAILY_START), 1);
+  assert.equal(dailyNumber(DAILY_START + 86_400_000 - 1), 1);
+  assert.equal(dailyNumber(DAILY_START + 2 * 86_400_000 + 5), 3);
+  assert.equal(dailyDate(3), "2026-12-19");
+  assert.equal(dailySeed(3), dailySeed(3));
+  const seeds = new Set(Array.from({ length: 400 }, (_, i) => dailySeed(i + 1)));
+  assert.equal(seeds.size, 400);
+  for (let n = 1; n <= 8; n++) {
+    const seats = dailySeats(n);
+    assert.equal(seats.length, 4);
+    assert.equal(seats.findIndex((x) => x.kind === "human"), (n - 1) % 4);
+    assert.deepEqual(seats.filter((x) => x.kind !== "human").map((x) => x.kind), ["rl", "heuristic", "heuristic"]);
+  }
+});
+
+test("the end of a game: standings, share text and link, stats", () => {
+  const seed = 3;
+  const { g } = playOut(seed, new HeuristicBot(botSeed(seed, 0)));
+  const sum = summarize(g, null);
+  assert.equal(sum.standings[0].seat, g.state.winner);
+  assert.equal(sum.won, g.state.winner === 0);
+  assert.equal(sum.rounds, g.state.end_reason === "turn_cap" ? g.state.config.max_rounds : g.state.round + 1);
+  const text = shareText(sum, SEATS);
+  assert.match(text, sum.won ? /^I beat Handel's RL agent (in|on net worth after) \d+ rounds$/ : /beat me (in|on net worth after) \d+ rounds$/);
+  const won = { ...sum, won: true, reason: "bankruptcy", rounds: 58, daily: 3 };
+  assert.equal(shareText(won, SEATS), "I beat Handel's RL agent in 58 rounds (Daily #3)");
+  assert.equal(shareLink("https://x.test/play/", 7, SEATS, 3), "https://x.test/play/?daily=3");
+  assert.equal(shareLink("https://x.test/play/", 7, SEATS, null), "https://x.test/play/?seed=7&seats=you,rl,heuristic,heuristic");
+  assert.equal(tableKey(SEATS), "RL agent + 2 × heuristic");
+  let st = record(emptyStats(), SEATS, won);
+  st = record(st, SEATS, { ...won, won: false, rounds: 70 });
+  assert.deepEqual(st.tables[tableKey(SEATS)], { games: 2, wins: 1, losses: 1, bestRounds: 58 });
+  assert.deepEqual(st.daily[3], { won: true, rounds: 58 }); // the first try counts
+  assert.deepEqual(parseStats(JSON.stringify(st)), st);
+  assert.deepEqual(parseStats("{broken"), emptyStats());
 });
