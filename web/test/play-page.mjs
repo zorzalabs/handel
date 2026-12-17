@@ -2,15 +2,16 @@
 // would: rolls, buys, ends turns, proposes a trade that a bot turns down (in its own words, with the
 // numbers behind a toggle), reloads the page (the game and the bots' reasons must come back), skips to
 // its turn, plays the game to the end (end screen, share text, stats), then starts a free game from the
-// setup dialog and opens a daily challenge and a shared game by their links. Fails on console or page
-// errors and on anything missing from the page.
+// setup dialog and opens a daily challenge and a shared game by their links. Then it plays a whole
+// game again on a phone-sized touch screen. Fails on console or page errors and on anything missing
+// from the page.
 //
 //   node test/play-page.mjs [--screenshots <dir>] [--seed N]
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium, devices } from "playwright";
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -67,9 +68,96 @@ async function autoplay(until, max = 3000) {
   throw new Error("autoplay did not reach its goal");
 }
 
+/** A whole game on a phone (390 x 844, touch), tapping as a person would; nothing may be wider than the screen. */
+async function phoneGame() {
+  const ctx = await browser.newContext({ ...devices["iPhone 13"], colorScheme: "light" });
+  const ph = await ctx.newPage();
+  ph.on("pageerror", (e) => problems.push(`phone: page error: ${e}`));
+  ph.on("console", (m) => { if (m.type() === "error") problems.push(`phone: console error: ${m.text()}`); });
+  const pshot = async (name) => { if (shots) await ph.screenshot({ path: join(shots, name) }); };
+  const fits = async (where) => {
+    const w = await ph.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    check(w[0] <= w[1], `phone: the page is wider than the screen (${w[0]} > ${w[1]}) ${where}`);
+  };
+  const state = () => ph.evaluate(() => { const p = window.__play, s = p.game.state;
+    return { round: s.round, phase: s.phase, waiting: p.game.waiting, over: p.game.over, roll: p.waitingForRoll, outcome: p.outcome?.verdict ?? null }; });
+  const tap = async (re) => {
+    const b = ph.locator("#actions button:enabled", { hasText: re }).first();
+    if (await b.count()) { await b.tap(); return true; }
+    return false;
+  };
+  await ph.goto(`${origin}/?seed=${seed + 1}`);
+  await ph.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+  await ph.locator("#intro-ok").tap();
+  await fits("at the start");
+  for (const id of ["#btn-skip", "#speed", "#btn-new", "#btn-help"]) {
+    const box = await ph.locator(id).boundingBox();
+    check(box && box.x >= 0 && box.x + box.width <= 390 && box.width >= 40, `phone: ${id} does not fit the header`);
+  }
+  await ph.locator(".cell").nth(1).tap();
+  check(/Lelystad|Radom|\w/.test(await ph.textContent("#cell-info")) && await ph.locator("#cell-info").isVisible(), "phone: tapping a square shows nothing");
+  await ph.selectOption("#speed", "instant");
+  let traded = false, st;
+  for (let i = 0; i < 20000; i++) {
+    st = await state();
+    if (st.over) break;
+    if (!st.waiting && !st.roll) { await ph.waitForTimeout(15); continue; }
+    if (!traded && st.waiting && st.phase === 2 && st.round >= 4 && await ph.locator("#actions button", { hasText: /^Propose a trade/ }).count()) {
+      // one trade through the composer, by touch
+      await tap(/^Propose a trade/);
+      const opp = await ph.evaluate(() => { const s = window.__play.game.state;
+        return [2, 3, 1].find((p) => !s.players[p].bankrupt && s.owner.some((o, k) => o === p && !s.houses[k])); });
+      await ph.selectOption("#composer-partner", String(opp));
+      await ph.locator("#composer-get input:enabled").first().tap();
+      await ph.fill("#composer-cash", "30");
+      await ph.locator("#composer-cash").dispatchEvent("input");
+      await fits("with the composer open");
+      await pshot("phone-2-composer.png");
+      await ph.locator("#composer-send").tap();
+      await ph.waitForFunction(() => window.__play.outcome !== null, null, { timeout: 30_000 });
+      traded = true;
+      await ph.selectOption("#speed", "normal");
+      await ph.waitForFunction(() => window.__play.game.waiting || window.__play.game.over, null, { timeout: 30_000 });
+      await pshot("phone-1-turn.png");
+      await fits("after a trade");
+      await ph.selectOption("#speed", "instant");
+      continue;
+    }
+    if (await tap(/^Roll the dice|^Buy for|^Roll for doubles|^End turn|^Roll again|^Reject/)) continue;
+    if (await tap(/^Mortgage|^Sell a building/)) continue;
+    await ph.waitForTimeout(15);
+  }
+  check(traded, "phone: no trade was made");
+  check(st.over, "phone: the game did not finish");
+  await ph.waitForSelector("#end[open]", { timeout: 10_000 });
+  await fits("on the end screen");
+  await pshot("phone-3-end-screen.png");
+  for (const v of ["close", "again", "new"]) {
+    const b = ph.locator(`#end button[value=${v}]`);
+    await b.scrollIntoViewIfNeeded();
+    const box = await b.boundingBox();
+    check(box && box.x >= 0 && box.x + box.width <= 390, `phone: the end screen's ${v} button is off screen`);
+  }
+  await ph.locator("#end button[value=new]").tap();
+  await ph.waitForSelector("#setup[open]");
+  await ph.locator('input[name="mode"][value="free"]').tap();
+  await fits("in the setup dialog");
+  await pshot("phone-4-setup.png");
+  await ph.locator("#setup-start").scrollIntoViewIfNeeded();
+  check(await ph.locator("#setup-start").isVisible(), "phone: Start cannot be reached in the setup dialog");
+  await ctx.close();
+}
+
 try {
   await page.goto(`${origin}/?seed=${seed}`);
   await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+  // The intro opens on the first visit, holds the game, and does not come back once closed.
+  await page.waitForSelector("#intro[open]", { timeout: 5_000 });
+  const ib = await page.locator("#intro").boundingBox();
+  check(ib && Math.abs(ib.x + ib.width / 2 - 720) < 20 && ib.y > 20, "the intro is not centred on the screen");
+  await shot("0-intro.png");
+  check((await play()).moves === 0, "the game went on behind the intro");
+  await page.click("#intro-ok");
   let st = await play();
   check(st.seed === seed, `started seed ${st.seed}, not ${seed}`);
   check(await page.locator(".cell").count() === 40, "the board does not have 40 squares");
@@ -139,6 +227,7 @@ try {
   const reasonsBefore = await page.evaluate(() => window.__play.lines.filter((l) => l.reason).map((l) => l.text));
   await page.reload();
   await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+  check(!(await page.locator("#intro").evaluate((d) => d.open)), "the intro came back after a reload");
   const after = await play();
   check(after.seed === before.seed && after.moves === before.moves && after.round === before.round, "reloading lost the game");
   check((await page.locator("#panel-log").textContent()).includes("Game restored"), "the log does not say the game was restored");
@@ -197,6 +286,8 @@ try {
   await fresh2.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   const linked = await fresh2.evaluate(() => ({ seed: window.__play.game.seed, human: window.__play.game.human, n: window.__play.game.seats.length }));
   check(linked.seed === 5 && linked.human === 1 && linked.n === 3, `the shared link opened ${JSON.stringify(linked)}`);
+
+  await phoneGame();
 } catch (e) {
   problems.push(`test crashed: ${e.stack ?? e}`);
 } finally {

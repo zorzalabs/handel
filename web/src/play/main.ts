@@ -25,6 +25,7 @@ const SAVE_KEY = "handel-play/v1";
 const SPEED_KEY = "handel-play/speed";
 const THEME_KEY = "handel-play/theme";
 const STATS_KEY = "handel-play/stats";
+const INTRO_KEY = "handel-play/intro-seen";
 const DELAYS: Record<string, number> = { slow: 1500, normal: 750, fast: 250, instant: 0 };
 const ROLLOUTS = 200; // per point of the win-probability chart
 const OPPONENT_KINDS: SeatKind[] = ["rl", "heuristic", "heuristic_notrade", "always_buy", "random"];
@@ -99,6 +100,7 @@ const S = {
   summary: null as GameSummary | null,
   stats: null as unknown as Stats,
   setupKinds: [...DEFAULT_KINDS],
+  cellTimer: 0,
 };
 
 // --- start, save, restore -----------------------------------------------------------------
@@ -109,7 +111,6 @@ async function init(): Promise<void> {
   const res = await fetch("models/handel_rl_final.bin");
   if (!res.ok) throw new Error(`could not load the RL agent's weights (HTTP ${res.status})`);
   S.policy = Policy.fromBytes(await res.arrayBuffer());
-  newWorker();
   const linked = linkedGame();
   if (location.search) history.replaceState(null, "", location.pathname);
   const saved = readSave();
@@ -125,7 +126,13 @@ async function init(): Promise<void> {
     else startGame(dailySeed(today), dailySeats(today), today);
   }
   render();
+  if (!localStorage.getItem(INTRO_KEY)) openIntro();
   loop();
+}
+
+function openIntro(): void {
+  const d = $("intro") as HTMLDialogElement;
+  if (!d.open) d.showModal();
 }
 
 interface Wanted { seed: number; seats: Seat[]; daily: number | null }
@@ -173,6 +180,7 @@ function resetView(): void {
 function restoreGame(saved: SaveData): boolean {
   try {
     const g = PlayGame.begin(saved, S.policy);
+    newWorker();
     S.game = g;
     resetView();
     S.daily = saved.daily ?? null;
@@ -242,6 +250,7 @@ function schedule(ms: number): void {
 /** Play opponents' moves until it is the human's decision (or the game ends), pausing between visible steps. */
 function loop(): void {
   S.timer = 0;
+  if (($("intro") as HTMLDialogElement).open) { schedule(250); return; } // opponents wait while the intro is open
   if (S.view) { render(); return; } // waiting for "Roll the dice"
   const t0 = performance.now();
   for (;;) {
@@ -390,9 +399,30 @@ function buildBoard(): void {
     const tokens = el("div", "tokens");
     c.append(houses, tokens);
     c.title = sp.name + (sp.group >= 0 ? ` (${GROUPS[sp.group].name})` : "") + (sp.price ? `, ${sp.price} fl` : "");
+    c.addEventListener("click", () => showCell(i));
     board.append(c);
     return { c, houses, tokens, owner: null };
   });
+}
+
+/** A small card at the bottom of the screen: what a square is and who owns it (the board hides names on phones). */
+function showCell(i: number): void {
+  const s = S.view ?? S.game.state, sp = BOARD[i], box = $("cell-info");
+  box.replaceChildren();
+  if (sp.group >= 0) box.append(chip(i));
+  const bits = [sp.name];
+  if (sp.group >= 0) bits.push(GROUPS[sp.group].name);
+  if (sp.price) bits.push(fl(sp.price));
+  const o = s.owner[i];
+  if (sp.price) bits.push(o >= 0 ? `owned by ${S.game.seats[o].name}` : "for sale");
+  if (s.houses[i]) bits.push(s.houses[i] === 5 ? "a hotel" : `${s.houses[i]} ${s.houses[i] === 1 ? "house" : "houses"}`);
+  if (s.mortgaged[i]) bits.push("mortgaged");
+  const here = s.players.map((pl, p) => (pl.pos === i && !pl.bankrupt ? S.game.seats[p].name : "")).filter(Boolean);
+  if (here.length) bits.push(`here: ${here.join(", ")}`);
+  box.append(el("span", "", bits.join(" · ")));
+  box.hidden = false;
+  clearTimeout(S.cellTimer);
+  S.cellTimer = window.setTimeout(() => { box.hidden = true; }, 4000);
 }
 
 function buildPlayers(): void {
@@ -548,7 +578,7 @@ function renderActions(): void {
     case Phase.MANAGE: {
       const end = has("EndTurn")!;
       box.append(el("div", "prompt", s.roll_again ? "You rolled doubles: build, mortgage or trade, then roll again."
-        : "Build, mortgage or trade (your properties are listed on the right), then end your turn."));
+        : "Build, mortgage or trade (see Your properties), then end your turn."));
       const r = rowOf();
       if (canTrade()) r.append(button("Propose a trade…", "", () => openComposer("propose")));
       r.append(button(s.roll_again ? "Roll again" : "End turn", "primary", () => humanMove(end)));
@@ -929,7 +959,8 @@ function renderSetup(): void {
     down.disabled = i === kinds.length - 1;
     row.append(up, down);
     if (k !== "human") {
-      const rm = button("Remove", "small ghost", () => { kinds.splice(i, 1); renderSetup(); });
+      const rm = button("✕", "small ghost", () => { kinds.splice(i, 1); renderSetup(); }, "Remove");
+      rm.setAttribute("aria-label", "Remove");
       rm.disabled = kinds.length <= 2;
       row.append(rm);
     }
@@ -1032,6 +1063,13 @@ function bindControls(): void {
     render();
   });
   $("btn-new").addEventListener("click", newGameClicked);
+  $("btn-help").addEventListener("click", openIntro);
+  const introSeen = () => { try { localStorage.setItem(INTRO_KEY, "1"); } catch { /* storage blocked */ } };
+  $("intro-ok").addEventListener("click", introSeen); // at once, before the dialog's close event
+  ($("intro") as HTMLDialogElement).addEventListener("close", () => {
+    introSeen();
+    if (!S.timer) loop();
+  });
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="mode"]')) r.addEventListener("change", renderSetup);
   $("seed-input").addEventListener("input", renderSetup);
   $("reroll").addEventListener("click", () => { ($("seed-input") as HTMLInputElement).value = String(randomSeed()); renderSetup(); });

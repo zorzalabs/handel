@@ -16,7 +16,7 @@
   </div>
   <div class="loader">
     <button class="btn" id="btn-skip" type="button" title="Play the opponents' moves without pauses until it is your turn">Skip to my turn</button>
-    <label class="muted small" for="speed">Speed</label>
+    <label class="muted small speed-label" for="speed">Speed</label>
     <select id="speed">
       <option value="slow">slow</option>
       <option value="normal" selected>normal</option>
@@ -24,6 +24,7 @@
       <option value="instant">instant</option>
     </select>
     <button class="btn ghost" id="btn-new" type="button">New game</button>
+    <button class="btn ghost" id="btn-help" type="button" title="How to trade">How to trade</button>
     <button class="btn ghost icon" id="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode">◐</button>
   </div>
 </header>
@@ -101,6 +102,27 @@
     </div>
   </form>
 </dialog>
+
+<dialog class="composer howto" id="intro" aria-labelledby="intro-title">
+  <form method="dialog">
+    <div class="composer-head"><h2 id="intro-title">How to trade, in 30 seconds</h2></div>
+    <ol class="intro-steps">
+      <li><b>Sets win games.</b> Owning a whole colour set doubles its rent and lets you build houses, and most sets are
+        only finished by trading. You win when everyone else is bankrupt, or with the highest net worth after 150 rounds.</li>
+      <li><b>Make an offer.</b> On your turn, press <i>Propose a trade…</i>, pick a player, tick what you give and what you
+        get, and add cash. The preview says whose set a deal completes. One proposal per turn.</li>
+      <li><b>Hear the answer.</b> Bots accept, decline or counter, and say why; <i>details</i> shows their numbers. The RL
+        agent shows the options it weighed. You can accept, reject or counter a counteroffer, up to three counters in all.</li>
+      <li><b>Watch the odds.</b> The win-probability chart updates every round, so you can see whether a deal paid off.</li>
+    </ol>
+    <p class="small muted">Tip: tap any square for its name, price and owner. The daily challenge is the same game for everyone today.</p>
+    <div class="composer-foot">
+      <button class="btn primary" value="ok" type="submit" id="intro-ok" autofocus>Let's play</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="cell-info" id="cell-info" role="status" aria-live="polite" hidden></div>
 
 <dialog class="composer setup" id="setup" aria-labelledby="setup-title">
   <form method="dialog" id="setup-form">

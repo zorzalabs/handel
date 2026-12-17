@@ -128,3 +128,36 @@ fieldset.dim { opacity: .45; }
   border: 1px solid var(--line-strong); border-radius: 8px; padding: 3px 6px; }
 .setup .composer-head, .end .composer-head { flex-wrap: wrap; }
 .setup form, .end form { display: flex; flex-direction: column; gap: 14px; }
+
+/* the newest lines sit at the bottom; older ones fade out at the top instead of being cut */
+.narration { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.8em); mask-image: linear-gradient(to bottom, transparent, #000 1.8em); }
+/* dialogs never run off a small screen */
+.composer { max-height: calc(100dvh - 24px); overflow: auto; }
+.seat-list .row { flex-wrap: nowrap; }
+.seat-list select { flex: 1 1 auto; min-width: 0; }
+.intro-steps { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.45; }
+.intro-steps b { color: var(--text-primary); }
+.howto { width: min(560px, calc(100vw - 24px)); }
+.cell { cursor: pointer; }
+.cell-info {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 32px);
+  background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--line-strong); border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.2); padding: 8px 14px; font-size: 13px; display: flex; gap: 8px; align-items: center;
+  width: max-content;
+}
+.composer-foot { flex-wrap: wrap; }
+.cell-info .chip { flex: none; }
+
+@media (max-width: 720px) {
+  .top .loader { flex-wrap: wrap; gap: 8px; }
+  .top .loader #btn-skip { flex: 1 1 100%; }
+  .top .loader #speed { flex: 1 1 auto; }
+  .speed-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .actions .btn { padding: 8px 12px; }
+  fieldset.dim { display: none; }
+  .composer form { padding: 14px 14px; }
+  .end .standings th:nth-child(4), .end .standings td:nth-child(4) { display: none; } /* cash: net worth says enough */
+  .narration { max-height: 9.5em; }
+  .share textarea { min-height: 5.4em; font-size: 13px; }
+  .end .composer-foot .btn { flex: 1 1 auto; }
+}
