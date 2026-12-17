@@ -1,11 +1,14 @@
-// Smoke test for the live replay site: builds it the way the Pages workflow does
-// (`python3 scripts/build_pages.py`), serves it locally and checks it in headless Chromium.
+// Smoke test for the live site: builds it the way the Pages workflow does (the play page with
+// `node scripts/build-play.mjs`, then `python3 scripts/build_pages.py`), serves it locally and checks
+// it in headless Chromium.
 //
 //   cd web && npm run check-site
 //
 // Checks: no console errors, page errors or failed requests; the social preview image and the
 // Open Graph tags; the picker lists every showcase game; every game loads, steps forward and
-// shows its players; games with an RL seat show the RL agent's options in the Reasoning tab.
+// shows its players; games with an RL seat show the RL agent's options in the Reasoning tab; the link
+// to the play page, which must load (the RL agent's weights included), show its intro, carry its own
+// Open Graph tags and preview image, open a daily challenge by its link, and link back.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
@@ -16,10 +19,12 @@ import { chromium } from "playwright";
 
 const repo = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const site = mkdtempSync(join(tmpdir(), "handel-site-"));
+execFileSync(process.execPath, [join(repo, "web", "scripts", "build-play.mjs")], { stdio: "inherit" });
 execFileSync("python3", [join(repo, "scripts", "build_pages.py"), site], { stdio: "inherit" });
 const showcase = JSON.parse(readFileSync(join(site, "replays", "showcase.json"), "utf8"));
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
+  ".bin": "application/octet-stream" };
 const server = createServer((req, res) => {
   let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
   if (path.endsWith("/")) path += "index.html";
@@ -50,6 +55,23 @@ try {
   check(img.ok(), "social-preview.png is not served");
   const cards = await tab.locator("#games > *").count();
   check(cards === showcase.length, `picker shows ${cards} games, showcase.json lists ${showcase.length}`);
+
+  // The play page, through the replay site's link
+  check(await tab.locator("#play-link").getAttribute("href") === "play/", "no link to the play page in the header");
+  await tab.click("#play-link");
+  await tab.waitForFunction(() => window.__play !== undefined, null, { timeout: 20000 });
+  check(await tab.locator("#intro").evaluate((d) => d.open), "the play page does not show its intro on a first visit");
+  await tab.click("#intro-ok");
+  check(await tab.locator("#players .player").count() >= 2, "the play page shows no players");
+  const playOg = await tab.locator('meta[property="og:image"]').getAttribute("content");
+  check(playOg === "https://zorzalabs.github.io/handel/play/social-preview.png", `play page og:image is ${playOg}`);
+  check(await tab.locator('meta[name="robots"]').count() === 0, "the play page still asks not to be indexed");
+  check((await tab.request.get(base + "play/social-preview.png")).ok(), "play/social-preview.png is not served");
+  await tab.goto(base + "play/?daily=1");
+  await tab.waitForFunction(() => window.__play !== undefined && window.__play.daily === 1, null, { timeout: 20000 });
+  await tab.click('.footnote a[href="../"]');
+  await tab.waitForFunction(() => !/^Loading/.test(document.getElementById("meta-line").textContent), null, { timeout: 15000 });
+  check(new URL(tab.url()).pathname === "/", "the play page does not link back to the replays");
 
   // Every showcase game
   for (const g of showcase) {
@@ -101,4 +123,4 @@ if (problems.length) {
   console.error(`replay site check FAILED (${problems.length}):\n- ` + problems.join("\n- "));
   process.exit(1);
 }
-console.log(`replay site check passed: ${showcase.length} games, no errors`);
+console.log(`site check passed: ${showcase.length} replays and the play page, no errors`);

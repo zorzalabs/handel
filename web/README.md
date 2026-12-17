@@ -10,15 +10,18 @@ dice, cards and decisions, and the RL agent picks the same moves.
   observation, action space, trade candidates and a hand-written forward pass of the policy network
 * `public/models/handel_rl_final.bin`: the network's weights, written from `models/handel_rl_final.pt`
   by `python -m handel.rl.web_export weights` (a Python test checks the two still match)
-* `src/play/` and `play/`: the play page, one human seat against the RL agent and bots (not linked from
-  the replay site yet). `game.ts` is the game model (tested in Node), `main.ts` the page, `voice.ts` the bots'
+* `src/play/` and `play/`: the play page (https://zorzalabs.github.io/handel/play/), one human seat
+  against the RL agent and bots. `game.ts` is the game model (tested in Node), `main.ts` the page, `voice.ts` the bots'
   lines when they answer a trade (built from their actual valuation), `daily.ts` the daily challenge,
   `results.ts` the end screen and local stats, `winprob.worker.ts` the win-probability rollouts. Games are
   saved in the browser as seed + seats + your moves.
 * `src/engine/rollout.ts`: Monte Carlo win probabilities, the method behind the replay site's chart
   (`handel/fairvalue.py`); the chart itself is `viewer/winchart.js`, shared by both pages
 * `parity/`: the checks against Python (below), and a bare test page that runs them in a Web Worker
-* `check-site.mjs`: a smoke test of the replay site (`scripts/build_pages.py`) in headless Chromium
+* `check-site.mjs`: a smoke test of the whole site as the Pages workflow builds it (the play page with
+  `scripts/build-play.mjs`, then `scripts/build_pages.py`), in headless Chromium
+* `scripts/make-play-preview.mjs`: the play page's social preview image (`docs/play-preview.png`), from a
+  screenshot the page test takes
 
 ## The play page
 
@@ -26,10 +29,14 @@ dice, cards and decisions, and the RL agent picks the same moves.
 cd web && npm run build:play                 # -> dist/play
 python3 -m http.server 8768 --directory dist/play
 npm test                                     # the game model in Node
-npm run test:play                            # a whole game through the page in headless Chromium
+npm run test:play                            # whole games through the page in headless Chromium,
+                                             # at desktop size and on a phone-sized touch screen
 ```
 
-Links: `?daily=N` opens daily challenge N (one game a day for everyone, numbered from Dec 17, 2026, UTC);
+On GitHub Pages the page is built in CI by the Pages workflow and served at `/play/`; the built
+files are never committed.
+
+Links: `?daily=N` opens daily challenge N (one game a day for everyone, numbered from Dec 17, 2026, UTC, launch day;
 `?seed=N&seats=you,rl,heuristic,heuristic` opens a given game at a given table (seat kinds: `you`, `rl`,
 `heuristic`, `heuristic_notrade`, `always_buy`, `random`; 2 to 6 players, the RL agent at tables of up to 4).
 

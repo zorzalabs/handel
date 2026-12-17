@@ -120,6 +120,7 @@ select { max-width: min(320px, 100%); min-width: 0; text-overflow: ellipsis; }
 .btn.ghost { background: transparent; }
 .btn.icon { min-width: 36px; padding: 6px 8px; }
 .btn.file input { display: none; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 
 /* --- layout ------------------------------------------------------------------------- */
 .layout {

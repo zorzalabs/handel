@@ -3,8 +3,10 @@
 Copies the viewer (index.html, winchart.js, app.js, style.css), the social preview image
 (docs/social-preview.png, which the Open Graph tags in index.html point at) and
 the games listed in viewer/replays/showcase.json into an output folder, with a
-replays/index.json that lists only those games. Standard library only, so CI needs no install.
+replays/index.json that lists only those games, and the play page (web/dist/play, built
+with Node first) into play/. Standard library only.
 
+    (cd web && npm ci && npm run build:play)
     python3 scripts/build_pages.py _site
 """
 
@@ -18,10 +20,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 VIEWER = ROOT / "viewer"
 SOCIAL_PREVIEW = ROOT / "docs" / "social-preview.png"
+PLAY = ROOT / "web" / "dist" / "play"
 FORMAT = "handel-replay/1"
 
 
 def build(out: Path) -> list[dict]:
+    if not (PLAY / "index.html").is_file() or not (PLAY / "play.js").is_file():
+        raise SystemExit(f"{PLAY} is missing: build the play page first (cd web && npm run build:play)")
     showcase = json.loads((VIEWER / "replays" / "showcase.json").read_text(encoding="utf-8"))
     if not showcase:
         raise SystemExit("showcase.json lists no games")
@@ -56,6 +61,7 @@ def build(out: Path) -> list[dict]:
     shutil.copy2(VIEWER / "replays" / "showcase.json", out / "replays" / "showcase.json")
     index = [{"file": g["file"], "title": g["title"]} for g in showcase]
     (out / "replays" / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")
+    shutil.copytree(PLAY, out / "play", ignore=shutil.ignore_patterns("*.map"))
     (out / ".nojekyll").write_text("", encoding="utf-8")
     return showcase
 
