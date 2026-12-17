@@ -1,7 +1,9 @@
 // Plays the play page (dist/play, built by scripts/build-play.mjs) in headless Chromium, as a person
-// would: rolls, buys, ends turns, proposes a trade that an opponent turns down, reloads the page
-// (the game must come back), skips to its turn, and plays the game to the end. Fails on console or
-// page errors and on anything missing from the page.
+// would: rolls, buys, ends turns, proposes a trade that a bot turns down (in its own words, with the
+// numbers behind a toggle), reloads the page (the game and the bots' reasons must come back), skips to
+// its turn, plays the game to the end (end screen, share text, stats), then starts a free game from the
+// setup dialog and opens a daily challenge and a shared game by their links. Fails on console or page
+// errors and on anything missing from the page.
 //
 //   node test/play-page.mjs [--screenshots <dir>] [--seed N]
 import { createServer } from "node:http";
@@ -115,9 +117,13 @@ try {
       st = await play();
       if (st.outcome.verdict === "declined") {
         declined = st.outcome;
-        check(await page.locator("#trade-card .reason").count() > 0, "a declined offer shows no reason");
+        check(await page.locator("#trade-card .reason .voice-line").count() > 0, "a declined offer shows no bot voice");
+        check(await page.locator("#trade-card details.numbers").count() > 0, "a declined offer has no details toggle");
         await page.waitForFunction(() => window.__play.game.waiting, null, { timeout: 30_000 });
         await shot("3-declined-offer.png");
+        await page.locator("#trade-card details.numbers summary").click();
+        check(/By its valuation/.test(await page.locator("#trade-card details.numbers p").textContent()), "the details do not give the numbers");
+        await shot("4-declined-offer-details.png");
         break;
       }
       if (st.outcome.verdict === "countered") await click(/^Reject/);
@@ -128,13 +134,17 @@ try {
   }
   check(declined !== null, "no opponent declined an offer in 12 tries");
 
-  // Reload: the same game comes back at the same point.
+  // Reload: the same game comes back at the same point, the bots' reasons included.
   const before = await play();
+  const reasonsBefore = await page.evaluate(() => window.__play.lines.filter((l) => l.reason).map((l) => l.text));
   await page.reload();
   await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   const after = await play();
   check(after.seed === before.seed && after.moves === before.moves && after.round === before.round, "reloading lost the game");
   check((await page.locator("#panel-log").textContent()).includes("Game restored"), "the log does not say the game was restored");
+  const reasonsAfter = await page.evaluate(() => window.__play.lines.filter((l) => l.reason).map((l) => l.text));
+  check(reasonsAfter.length > 0 && JSON.stringify(reasonsAfter) === JSON.stringify(reasonsBefore), "the opponents' reasons did not come back after a reload");
+  check(await page.locator("#panel-log .note.voice details.numbers").count() > 0, "the log has no bot voices after a reload");
 
   // Skip to my turn, then play to the end.
   await click(/^End turn|^Roll again/);
@@ -143,7 +153,50 @@ try {
   await setSpeed("instant");
   st = await autoplay(() => false, 20000);
   check(st.over, "the game did not finish");
-  check(await page.locator("#actions button", { hasText: "New game" }).count() === 1, "no New game button at the end");
+
+  // The end screen: standings, share text with a link to this game, stats.
+  await page.waitForSelector("#end[open]", { timeout: 10_000 });
+  check(await page.locator("#end-table tbody tr").count() === 4, "the end screen does not list four players");
+  const share = await page.inputValue("#share-text");
+  check(/^(I beat Handel's RL agent|.* beat me) (in|on net worth after) \d+ rounds\n/.test(share), `unexpected share text: ${share}`);
+  check(share.includes(`?seed=${seed}&seats=you,rl,heuristic,heuristic`), "the share link does not open this game");
+  const games = () => page.evaluate(() => Object.values(window.__play.stats.tables).reduce((n, r) => n + r.games, 0));
+  check(await games() === 1, "the finished game is not in the stats");
+  await shot("5-end-screen.png");
+  await page.click("#end button[value=close]");
+  check(await page.locator("#actions button", { hasText: "See the results" }).count() === 1, "no way back to the results");
+  await page.reload();
+  await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+  check(await games() === 1, "reloading a finished game counted it again");
+  check(!(await page.locator("#end").evaluate((d) => d.open)), "the end screen reopened on reload");
+
+  // New game: free play at a table of three, from the setup dialog.
+  await page.click("#btn-new");
+  await page.check('input[name="mode"][value="free"]');
+  check((await page.locator("#stats-body").textContent()).includes("RL agent + 2 × heuristic"), "the stats are not in the setup dialog");
+  await page.locator("#seat-list li", { hasText: "Heuristic" }).last().getByRole("button", { name: "Remove" }).click();
+  await page.locator("#seat-list select").nth(0).selectOption("heuristic_notrade");
+  await page.locator("#seat-list select").nth(1).selectOption("random");
+  await page.fill("#seed-input", "42");
+  await page.locator("#seed-input").dispatchEvent("input");
+  await page.click("#setup-start");
+  await page.waitForFunction(() => window.__play.game.seed === 42, null, { timeout: 10_000 });
+  check(await page.locator("#players .player").count() === 3, "the free game does not have three players");
+  check(/Free play · game 42/.test(await page.textContent("#meta-line")), "the header does not show the free game");
+
+  // Links: a daily challenge, and a shared game with its own table.
+  const fresh = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  fresh.on("pageerror", (e) => problems.push(`page error: ${e}`));
+  await fresh.goto(`${origin}/?daily=1`);
+  await fresh.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+  const daily = await fresh.evaluate(() => ({ daily: window.__play.daily, kinds: window.__play.game.seats.map((x) => x.kind) }));
+  check(daily.daily === 1 && daily.kinds.join() === "human,rl,heuristic,heuristic", `?daily=1 opened ${JSON.stringify(daily)}`);
+  check(/^Daily #1/.test(await fresh.textContent("#meta-line")), "the header does not name the daily challenge");
+  const fresh2 = await browser.newPage();
+  await fresh2.goto(`${origin}/?seed=5&seats=random,you,always_buy`);
+  await fresh2.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+  const linked = await fresh2.evaluate(() => ({ seed: window.__play.game.seed, human: window.__play.game.human, n: window.__play.game.seats.length }));
+  check(linked.seed === 5 && linked.human === 1 && linked.n === 3, `the shared link opened ${JSON.stringify(linked)}`);
 } catch (e) {
   problems.push(`test crashed: ${e.stack ?? e}`);
 } finally {
