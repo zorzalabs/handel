@@ -62,6 +62,22 @@ try {
     const players = await tab.locator("#players > *").count();
     check(players >= 2, `${g.slug}: ${players} players shown`);
     const doc = JSON.parse(readFileSync(join(site, "replays", g.file), "utf8"));
+    if ((doc.timeline ?? []).length >= 2) {
+      // The win-probability chart: one line per player, a hover tooltip, and a click jumps to that round.
+      const series = await tab.locator("#chart svg path.series").count();
+      check(await tab.locator("#chart-card").isVisible(), `${g.slug}: the win-probability chart is hidden`);
+      check(series === doc.meta.players.length, `${g.slug}: chart has ${series} lines for ${doc.meta.players.length} players`);
+      await tab.locator("#chart svg").scrollIntoViewIfNeeded();
+      const box = await tab.locator("#chart svg").boundingBox();
+      if (box) {
+        await tab.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
+        check(await tab.locator("#tooltip").isVisible(), `${g.slug}: no tooltip when hovering the chart`);
+        const label = await tab.locator("#frame-label").textContent();
+        await tab.mouse.click(box.x + box.width * 0.6, box.y + box.height / 2);
+        check((await tab.locator("#frame-label").textContent()) !== label, `${g.slug}: clicking the chart did not jump`);
+        await tab.mouse.move(0, 0);
+      }
+    }
     if (doc.meta?.players?.some((p) => p.kind === "rl")) {
       await tab.click("#tab-think");
       const max = Number(await tab.locator("#scrubber").getAttribute("max"));

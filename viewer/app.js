@@ -357,111 +357,24 @@
 
   // --- chart --------------------------------------------------------------------------
 
-  const CH = { w: 360, h: 150, l: 30, r: 34, t: 8, b: 20 };
-
+  // The chart itself is in winchart.js (shared with the play page).
   function buildChart() {
     const tl = S.doc.timeline || [];
     $("chart-card").hidden = tl.length < 2;
-    const root = $("chart");
-    root.replaceChildren();
-    if (tl.length < 2) return;
+    S.chart = null;
+    if (tl.length < 2) { $("chart").replaceChildren(); return; }
     const maxR = Math.max(tl[tl.length - 1].round, S.doc.frames[S.doc.frames.length - 1].round) || 1;
-    const x = (r) => CH.l + (r / maxR) * (CH.w - CH.l - CH.r);
-    const y = (v) => CH.t + (1 - v) * (CH.h - CH.t - CH.b);
-    S.chart = { x, y, maxR };
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", `0 0 ${CH.w} ${CH.h}`);
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "Each player's estimated win probability by round");
-    const mk = (tag, attrs, parent) => {
-      const n = document.createElementNS(ns, tag);
-      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-      (parent || svg).append(n);
-      return n;
-    };
-    const grid = mk("g", { class: "grid" });
-    const axis = mk("g", { class: "axis" });
-    for (const v of [0, 0.5, 1]) {
-      mk("line", { x1: CH.l, x2: CH.w - CH.r, y1: y(v), y2: y(v) }, grid);
-      const t = mk("text", { x: CH.l - 6, y: y(v) + 3, "text-anchor": "end" }, axis);
-      t.textContent = Math.round(v * 100) + "%";
-    }
-    const step = maxR > 60 ? 20 : 10;
-    for (let r = 0; r <= maxR; r += step) {
-      const t = mk("text", { x: x(r), y: CH.h - 4, "text-anchor": "middle" }, axis);
-      t.textContent = String(r + 1);
-    }
-    const n = S.doc.meta.players.length;
-    for (let p = 0; p < n; p++) {
-      const d = tl.map((pt, k) => `${k ? "L" : "M"}${x(pt.round).toFixed(1)},${y(pt.p[p]).toFixed(1)}`).join("");
-      mk("path", { d, class: "series", stroke: `var(--p${p})` });
-    }
-    const ends = mk("g", { class: "end" });
-    // end labels: entrants ending within 8 points share one label line
-    const final = tl[tl.length - 1];
-    const order = [...Array(n).keys()].sort((a, b) => final.p[b] - final.p[a]);
-    const groups = [];
-    for (const p of order) {
-      const g = groups[groups.length - 1];
-      if (g && g.v - final.p[p] < 0.08) g.ps.push(p); else groups.push({ v: final.p[p], ps: [p] });
-    }
-    for (const g of groups) {
-      const t = mk("text", { x: x(final.round) + 5, y: y(g.v) + 3 }, ends);
-      t.textContent = g.ps.map((p) => "P" + p).join(" ");
-    }
-    S.chart.now = mk("line", { class: "now", y1: CH.t, y2: CH.h - CH.b });
-    S.chart.hover = mk("line", { class: "hover-line", y1: CH.t, y2: CH.h - CH.b, visibility: "hidden" });
-    S.chart.dots = [...Array(n).keys()].map((p) => mk("circle", { r: 4, class: "dot", fill: `var(--p${p})`, visibility: "hidden" }));
-    const hit = mk("rect", { x: CH.l, y: 0, width: CH.w - CH.l - CH.r, height: CH.h, fill: "transparent" });
-    const nearest = (evt) => {
-      const box = svg.getBoundingClientRect();
-      const sx = ((evt.clientX - box.left) / box.width) * CH.w;
-      let best = tl[0];
-      for (const pt of tl) if (Math.abs(x(pt.round) - sx) < Math.abs(x(best.round) - sx)) best = pt;
-      return best;
-    };
-    hit.addEventListener("mousemove", (evt) => {
-      const pt = nearest(evt);
-      S.chart.hover.setAttribute("x1", x(pt.round));
-      S.chart.hover.setAttribute("x2", x(pt.round));
-      S.chart.hover.setAttribute("visibility", "visible");
-      S.chart.dots.forEach((c, p) => {
-        c.setAttribute("cx", x(pt.round));
-        c.setAttribute("cy", y(pt.p[p]));
-        c.setAttribute("visibility", "visible");
-      });
-      const tt = $("tooltip");
-      tt.replaceChildren(el("div", "muted small", `Round ${pt.round + 1} · click to jump`));
-      [...order].sort((a, b) => pt.p[b] - pt.p[a]).forEach((p) => {
-        const row = el("div", "tt-row");
-        const left = el("span", "");
-        left.append(badge(p), document.createTextNode(" " + S.doc.meta.players[p].name));
-        row.append(left, el("b", "", Math.round(pt.p[p] * 100) + "%"));
-        tt.append(row);
-      });
-      tt.hidden = false;
-      tt.style.left = Math.min(evt.clientX + 14, innerWidth - 270) + "px";
-      tt.style.top = evt.clientY + 14 + "px";
+    S.chart = window.HandelWinChart.render($("chart"), {
+      timeline: tl, names: S.doc.meta.players.map((pl) => pl.name), maxRound: maxR, tooltip: $("tooltip"), badge,
+      onPick: (pt) => {
+        const k = S.firstFrameOfRound[pt.round];
+        if (k !== undefined) { pause(); setFrame(k); }
+      },
     });
-    hit.addEventListener("mouseleave", () => {
-      $("tooltip").hidden = true;
-      S.chart.hover.setAttribute("visibility", "hidden");
-      S.chart.dots.forEach((c) => c.setAttribute("visibility", "hidden"));
-    });
-    hit.addEventListener("click", (evt) => {
-      const pt = nearest(evt);
-      const k = S.firstFrameOfRound[pt.round];
-      if (k !== undefined) { pause(); setFrame(k); }
-    });
-    root.append(svg);
   }
 
   function renderChart(f) {
-    if (!S.chart || !S.chart.now) return;
-    const cx = S.chart.x(f.round);
-    S.chart.now.setAttribute("x1", cx);
-    S.chart.now.setAttribute("x2", cx);
+    if (S.chart) S.chart.setNow(f.round);
   }
 
   // --- side panels --------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """Build the static replay site for GitHub Pages.
 
-Copies the viewer (index.html, app.js, style.css), the social preview image
+Copies the viewer (index.html, winchart.js, app.js, style.css), the social preview image
 (docs/social-preview.png, which the Open Graph tags in index.html point at) and
 the games listed in viewer/replays/showcase.json into an output folder, with a
 replays/index.json that lists only those games. Standard library only, so CI needs no install.
@@ -28,7 +28,7 @@ def build(out: Path) -> list[dict]:
     if out.exists():
         shutil.rmtree(out)
     (out / "replays").mkdir(parents=True)
-    for name in ("index.html", "app.js", "style.css"):
+    for name in ("index.html", "winchart.js", "app.js", "style.css"):
         shutil.copy2(VIEWER / name, out / name)
     shutil.copy2(SOCIAL_PREVIEW, out / SOCIAL_PREVIEW.name)
     slugs = set()
