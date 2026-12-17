@@ -64,7 +64,8 @@ export function eventText(e: GameEvent, n: Names): string | null {
     case "trade_countered": return `${n.sv(p, "counters", "counter")}`;
     case "trade_accepted": return `${n.sv(p, "accepts", "accept")} the deal`;
     case "trade_rejected": return `${n.sv(p, "rejects", "reject")} the offer`;
-    case "game_over": return `${n.sv(e.winner as number, "wins", "win")} (${String(e.reason).replace(/_/g, " ")})`;
+    case "game_over": return n.sv(e.winner as number, "wins", "win")
+      + (e.reason === "turn_cap" ? " on net worth at the turn limit" : e.reason === "bankruptcy" ? ": everyone else is bankrupt" : "");
     default: return null; // end_turn, game_start, promise
   }
 }

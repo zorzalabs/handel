@@ -7,18 +7,21 @@ import type { Action, TradeOffer } from "../engine/actions.js";
 import { apply, legalActions, newGame, validate } from "../engine/rules.js";
 import { botSeed, isForced, type Agent } from "../engine/runner.js";
 import { DEFAULT_CONFIG, GameState, Phase, type GameEvent } from "../engine/state.js";
-import { HeuristicBot, threshold, tradeUtility } from "../bots/heuristic.js";
+import { HeuristicBot } from "../bots/heuristic.js";
 import { makeBot } from "../bots/index.js";
 import { RLAgent } from "../rl/agent.js";
 import type { Policy } from "../rl/policy.js";
-import { Names, fl, offerTerms, optionLabel, pct, winChance } from "./text.js";
+import { Names, optionLabel, pct, winChance } from "./text.js";
+import { botVoice } from "./voice.js";
 
 export type SeatKind = "human" | "rl" | "random" | "always_buy" | "heuristic" | "heuristic_notrade";
 export interface Seat { kind: SeatKind; name: string }
 
 /** Why an opponent chose what it chose, when it can say. */
 export interface Reason {
-  text: string;
+  text: string; // one line: the bot's voice, or the RL agent's options in words
+  voice?: string; // a bot's short, human line
+  details?: string; // the exact numbers behind a bot's line
   options?: { label: string; p: number }[]; // the RL agent's most likely options
   winChance?: number; // the RL agent's value estimate as a win chance
 }
@@ -39,7 +42,12 @@ export interface SaveData {
   seats: Seat[];
   moves: Action[];
   timeline: { round: number; p: number[] }[];
+  daily?: number; // the daily challenge's number, when this is one
+  recorded?: boolean; // the finished game is already in the local stats
 }
+
+/** The RL agent's observation covers at most four players. */
+export const MAX_RL_PLAYERS = 4;
 
 export const SEAT_DESCRIPTIONS: Record<SeatKind, string> = {
   human: "you",
@@ -56,15 +64,23 @@ export class PlayGame {
   readonly agents: (Agent | null)[];
   readonly names: Names;
   moves: Action[] = [];
-  private logSeen = 0;
+  /** The events before the first decision (the game start and the first player's opening roll). */
+  readonly opening: GameEvent[];
+  private logSeen: number;
 
   constructor(readonly seed: number, readonly seats: Seat[], policy: Policy) {
     this.human = seats.findIndex((s) => s.kind === "human");
     if (this.human < 0 || seats.filter((s) => s.kind === "human").length !== 1) throw new Error("exactly one seat must be human");
+    if (seats.length < 2 || seats.length > 6) throw new Error("a game has 2 to 6 players");
+    if (seats.some((s) => s.kind === "rl") && seats.length > MAX_RL_PLAYERS) {
+      throw new Error(`the RL agent plays at tables of at most ${MAX_RL_PLAYERS}`);
+    }
     this.agents = seats.map((s, i) => (s.kind === "human" ? null
       : s.kind === "rl" ? new RLAgent(policy, botSeed(seed, i), s.name) : makeBot(s.kind, botSeed(seed, i))));
     this.names = new Names(seats.map((s) => s.name), this.human);
     this.state = newGame(seats.length, seed, DEFAULT_CONFIG, true);
+    this.opening = [...this.state.log!];
+    this.logSeen = this.opening.length;
   }
 
   get over(): boolean { return this.state.phase === Phase.GAME_OVER; }
@@ -136,49 +152,42 @@ export class PlayGame {
         + `About ${pct(chance)} to win at a table of equals.`, options, winChance: chance };
     }
     if (s.phase !== Phase.TRADE_RESPONSE || s.trade === null) return null;
-    if (agent instanceof HeuristicBot) {
-      const o = s.trade;
-      const u = tradeUtility(s, p, o, agent.buffer(s, p)); // the buffer is cached for this turn: no side effects
-      const thr = threshold(o);
-      const worth = u >= 0 ? `gains it ${fl(Math.round(u))}` : `costs it ${fl(Math.round(-u))}`;
-      const count = "By its count (property values, completed sets, its cash reserve)";
-      if (a.type === "AcceptTrade") return { text: `${count} this deal ${worth}, more than the ${fl(Math.round(thr))} it needs.` };
-      const head = `${count} this deal ${worth}; it needs a gain of more than ${fl(Math.round(thr))}.`;
-      if (a.type === "CounterTrade") return { text: `${head} ${this.askedFor(o, a.offer, p)}` };
-      const why = !agent.trade ? "It never makes counteroffers." : s.counters_used >= s.config.max_counters ? "No counteroffers are left."
-        : "No price works for both sides by its count, so it does not counter.";
-      return { text: `${head} ${why}` };
+    const kind = this.seats[p].kind;
+    const buffer = agent instanceof HeuristicBot ? agent.buffer(s, p) : 0; // cached for this turn: no side effects
+    const countersLeft = s.counters_used < s.config.max_counters;
+    const v = botVoice(kind, s, p, s.trade, a, buffer, this.names, countersLeft);
+    return { text: v.line, voice: v.line, details: v.details };
+  }
+
+  save(timeline: SaveData["timeline"] = [], extra: Pick<SaveData, "daily" | "recorded"> = {}): SaveData {
+    return { v: 1, seed: this.seed, seats: this.seats, moves: this.moves, timeline, ...extra };
+  }
+
+  /** A new game with a save's seed and seats, before any move (throws if the save is not a game). */
+  static begin(data: SaveData, policy: Policy): PlayGame {
+    if (data?.v !== 1 || !Number.isInteger(data.seed) || !Array.isArray(data.seats) || !Array.isArray(data.moves)) {
+      throw new Error("unknown save format");
     }
-    if (agent.name === "random") return { text: "The random bot picks at random." };
-    if (agent.name === "always_buy") return { text: "This bot never accepts trades." };
-    return null;
+    return new PlayGame(data.seed, data.seats, policy);
   }
 
-  /** What a counteroffer changes, in words: usually only the cash. */
-  private askedFor(o: TradeOffer, c: TradeOffer, p: number): string {
-    const toP = (x: TradeOffer) => (x.proposer === p ? x.take_cash - x.give_cash : x.give_cash - x.take_cash);
-    const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x) => b.includes(x));
-    const sameProps = c.proposer === o.responder && same(c.give_props, o.take_props) && same(c.take_props, o.give_props);
-    const before = toP(o), after = toP(c);
-    const money = (x: number) => (x >= 0 ? `${fl(x)} for it` : `${fl(-x)} from it`);
-    if (sameProps) return `It asks for ${money(after)} instead of ${money(before)}.`;
-    return `It counters: ${offerTerms(c, this.names)}.`;
-  }
-
-  save(timeline: SaveData["timeline"] = []): SaveData {
-    return { v: 1, seed: this.seed, seats: this.seats, moves: this.moves, timeline };
-  }
-
-  /** Replay a saved game up to the point where it waits for the human (or is over). Throws if a move does not fit. */
-  static restore(data: SaveData, policy: Policy): PlayGame {
-    if (data?.v !== 1) throw new Error("unknown save format");
-    const g = new PlayGame(data.seed, data.seats, policy);
-    for (const m of data.moves) {
-      while (!g.over && !g.waiting) g.stepAuto();
-      g.play(m);
+  /** Play the human's `moves` (and everyone else's moves between them) up to the point where it waits for the
+   * human again (or is over). `onStep` sees every step with the same events and reasons as when it was played.
+   * Throws if a move does not fit. */
+  replay(moves: readonly Action[], onStep?: (step: Step) => void): this {
+    const run = (step: Step) => onStep?.(step);
+    for (const m of moves) {
+      while (!this.over && !this.waiting) run(this.stepAuto());
+      const err = this.over ? "the game is over" : this.check(m);
+      if (err) throw new Error(`saved move ${JSON.stringify(m)} does not fit: ${err}`);
+      run(this.play(m));
     }
-    while (!g.over && !g.waiting) g.stepAuto();
-    g.newEvents();
-    return g;
+    while (!this.over && !this.waiting) run(this.stepAuto());
+    return this;
+  }
+
+  /** Replay a saved game up to the point where it waits for the human (or is over). */
+  static restore(data: SaveData, policy: Policy, onStep?: (step: Step) => void): PlayGame {
+    return PlayGame.begin(data, policy).replay(data.moves, onStep);
   }
 }

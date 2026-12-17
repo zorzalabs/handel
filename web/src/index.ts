@@ -18,3 +18,4 @@ export * from "./engine/snapshot.js";
 export * from "./engine/rollout.js";
 export * from "./play/text.js";
 export * from "./play/game.js";
+export * from "./play/voice.js";

@@ -60,3 +60,78 @@ test("illegal moves are refused, and every event of a game has a line or is deli
   assert.ok(reasons.some((s) => s.reason.options?.length), "the RL agent explains its decisions");
   assert.ok(new Names(["You", "P1"], 0).sv(0, "rolls", "roll") === "You roll");
 });
+
+const { utilityParts, tradeUtility, Phase, MAX_RL_PLAYERS } = lib;
+
+test("bot voices: the parts of the valuation add up to it, and every answer has a filled-in line", () => {
+  const seats = [{ kind: "human", name: "You" }, { kind: "heuristic", name: "Heuristic 1" },
+    { kind: "heuristic", name: "Heuristic 2" }, { kind: "heuristic_notrade", name: "No-trade bot" }];
+  const verdicts = new Set();
+  let answers = 0;
+  for (const seed of [11, 12, 13, 14, 15, 16]) {
+    const g = new PlayGame(seed, seats, policy);
+    const me = new HeuristicBot(botSeed(seed, 0));
+    while (!g.over) {
+      if (g.waiting) {
+        // Now and then a lowball offer for one of a bot's squares, so that the bots counter too.
+        const s = g.state;
+        // Or a square of ours that the bot wants for its set, at three times its price.
+        const them = 1 + (s.turn % 3);
+        const wanted = s.owner.findIndex((o, k) => o === 0 && !s.houses[k] && lib.BOARD[k].group >= 0
+          && lib.GROUP_MEMBERS[lib.BOARD[k].group].some((q) => s.owner[q] === them));
+        const asked = s.turn % 4 === 0 ? wanted : s.owner.findIndex((o, k) => o === them && !s.houses[k]);
+        const low = { type: "ProposeTrade", offer: s.turn % 4 === 0
+          ? lib.tradeOffer({ proposer: 0, responder: them, give_props: [asked], take_cash: 3 * lib.BOARD[Math.max(asked, 0)].price })
+          : lib.tradeOffer({ proposer: 0, responder: them, take_props: [asked], give_cash: 10 }) };
+        if (s.phase === Phase.MANAGE && s.trades_this_turn === 0 && s.turn % 2 === 0 && asked >= 0 && !g.check(low)) g.play(low);
+        else g.play(me.choose(s, g.human, g.legal()));
+        continue;
+      }
+      const s = g.state, p = s.decision_player;
+      if (s.phase === Phase.TRADE_RESPONSE && s.trade) {
+        const u = utilityParts(s, p, s.trade, 0);
+        assert.ok(Math.abs(u.base + u.mySets + u.theirSets + u.cash + u.interest + u.reserve - u.total) < 1e-9);
+        assert.equal(u.total, tradeUtility(s, p, s.trade, 0));
+      }
+      const step = g.stepAuto();
+      if (!step.answered || step.human) continue;
+      const r = step.reason;
+      assert.ok(r?.voice && r.details, `seat ${step.player} answered ${step.action.type} without a voice`);
+      assert.doesNotMatch(r.voice + r.details, /[{}]|undefined|NaN|-0 fl|\+-|\s\./);
+      verdicts.add(step.action.type);
+      answers++;
+      if (step.action.type === "AcceptTrade") assert.match(r.details, /In all \+/);
+      if (seats[step.player].kind === "heuristic_notrade") assert.notEqual(step.action.type, "CounterTrade");
+    }
+  }
+  assert.ok(answers > 20, `only ${answers} trade answers`);
+  assert.deepEqual([...verdicts].sort(), ["AcceptTrade", "CounterTrade", "RejectTrade"]);
+});
+
+test("a restored game gives back every step with the same reasons", () => {
+  const seed = 21;
+  const bot = new HeuristicBot(botSeed(seed, 0));
+  const g = new PlayGame(seed, SEATS, policy);
+  const live = [];
+  while (!g.over && g.moves.length < 60) live.push(g.waiting ? g.play(bot.choose(g.state, g.human, g.legal())) : g.stepAuto());
+  while (!g.over && !g.waiting) live.push(g.stepAuto());
+  const again = [];
+  const back = PlayGame.restore(JSON.parse(JSON.stringify(g.save())), policy, (step) => again.push(step));
+  assert.deepEqual(back.state.log, g.state.log);
+  assert.deepEqual(again.map((x) => [x.player, x.events, x.reason]), live.map((x) => [x.player, x.events, x.reason]));
+  assert.ok(again.some((x) => x.reason?.voice) && again.some((x) => x.reason?.options));
+  // the opening roll is reported once: in `opening`, not again with the first step
+  const all = [...back.opening, ...again.flatMap((x) => x.events)];
+  assert.deepEqual(all, back.state.log);
+});
+
+test("tables: 2 to 6 players, the RL agent at tables of up to four", () => {
+  const human = { kind: "human", name: "You" };
+  const h = (k) => ({ kind: "heuristic", name: "H" + k });
+  assert.throws(() => new PlayGame(1, [human], policy));
+  assert.throws(() => new PlayGame(1, [human, h(1), h(2), h(3), h(4), h(5), h(6)], policy));
+  assert.throws(() => new PlayGame(1, [human, { kind: "rl", name: "RL" }, h(1), h(2), h(3)], policy), /RL agent/);
+  assert.equal(MAX_RL_PLAYERS, 4);
+  const six = new PlayGame(1, [h(1), h(2), human, h(3), { kind: "random", name: "R" }, { kind: "always_buy", name: "B" }], policy);
+  assert.equal(six.human, 2);
+});
