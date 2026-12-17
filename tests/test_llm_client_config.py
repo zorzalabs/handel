@@ -13,6 +13,26 @@ from handel.play import play_one
 ROOT = Path(__file__).resolve().parents[1]
 
 
+CONFIG_PATHS = sorted((ROOT / "configs").glob("*.toml"))
+
+
+def test_example_configs_exist():
+    assert CONFIG_PATHS, "No top-level example configs found"
+
+
+@pytest.mark.parametrize("path", CONFIG_PATHS, ids=lambda p: p.name)
+def test_every_config_loads(path, monkeypatch):
+    import tomllib
+    from handel.tournament import parse_tournament
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    if "tournament" in raw:
+        parse_tournament(raw, name=path.stem)
+    else:
+        load_config(path)
+
+
 def _ok(content='{"action": "buy"}', usage=None):
     return httpx.Response(200, json={
         "id": "gen-1", "model": "vendor/m",
