@@ -10,8 +10,24 @@ dice, cards and decisions, and the RL agent picks the same moves.
   observation, action space, trade candidates and a hand-written forward pass of the policy network
 * `public/models/handel_rl_final.bin`: the network's weights, written from `models/handel_rl_final.pt`
   by `python -m handel.rl.web_export weights` (a Python test checks the two still match)
+* `src/play/` and `play/`: the play page, one human seat against the RL agent and two heuristic bots
+  (not linked from the replay site yet). `game.ts` is the game model (tested in Node), `main.ts` the page,
+  `winprob.worker.ts` the win-probability rollouts. Games are saved in the browser as seed + your moves.
+* `src/engine/rollout.ts`: Monte Carlo win probabilities, the method behind the replay site's chart
+  (`handel/fairvalue.py`); the chart itself is `viewer/winchart.js`, shared by both pages
 * `parity/`: the checks against Python (below), and a bare test page that runs them in a Web Worker
 * `check-site.mjs`: a smoke test of the replay site (`scripts/build_pages.py`) in headless Chromium
+
+## The play page
+
+```bash
+cd web && npm run build:play                 # -> dist/play
+python3 -m http.server 8768 --directory dist/play
+npm test                                     # the game model in Node
+npm run test:play                            # a whole game through the page in headless Chromium
+```
+
+Add `?seed=N` to the address to start a new game with a given seed.
 
 ## Checks against Python
 
@@ -22,7 +38,8 @@ cd web && npm ci && npm run build
 uv run python -m handel.rl.web_export states ../models/handel_rl_final.pt /tmp/parity/states.json.gz
 uv run python -m handel.rl.web_export games ../models/handel_rl_final.pt /tmp/parity/games.json.gz
 npm run parity:policy -- /tmp/parity/states.json.gz    # same action as numpy on 1,000 decision states
-npm run parity:games -- /tmp/parity/games.json.gz      # 270 games identical event by event, 70 with the RL agent
+npm run parity:games -- /tmp/parity/games.json.gz      # 270 games identical event by event, 70 with the RL agent,
+                                                       # and Monte Carlo rollouts with the same winners
 npm run parity:browser -- /tmp/parity                  # both again in headless Chromium, in a Web Worker
 ```
 

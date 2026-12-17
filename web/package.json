@@ -5,7 +5,10 @@
   "description": "Handel in the browser",
   "scripts": {
     "build": "esbuild src/index.ts --bundle --format=esm --target=es2022 --outfile=dist/handel.mjs",
+    "build:play": "node scripts/build-play.mjs",
     "typecheck": "tsc -p .",
+    "test": "node --test test/*.test.mjs",
+    "test:play": "node test/play-page.mjs",
     "check-site": "node check-site.mjs",
     "parity:policy": "node parity/policy-parity.mjs public/models/handel_rl_final.bin",
     "parity:games": "node parity/games-parity.mjs public/models/handel_rl_final.bin",
