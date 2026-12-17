@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Play Handel</title>
+<link rel="stylesheet" href="viewer.css">
+<link rel="stylesheet" href="play.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Play Handel</h1>
+    <p class="sub" id="meta-line">Loading…</p>
+  </div>
+  <div class="loader">
+    <button class="btn" id="btn-skip" type="button" title="Play the opponents' moves without pauses until it is your turn">Skip to my turn</button>
+    <label class="muted small" for="speed">Speed</label>
+    <select id="speed">
+      <option value="slow">slow</option>
+      <option value="normal" selected>normal</option>
+      <option value="fast">fast</option>
+      <option value="instant">instant</option>
+    </select>
+    <button class="btn ghost" id="btn-new" type="button">New game</button>
+    <button class="btn ghost icon" id="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode">◐</button>
+  </div>
+</header>
+
+<main class="layout" id="layout">
+  <section class="board-wrap" aria-label="Board">
+    <div class="board" id="board">
+      <div class="center" id="center">
+        <div class="center-head">
+          <div class="round" id="round-label">Round 1</div>
+          <div class="dice" id="dice" aria-label="Last roll"></div>
+        </div>
+        <div class="turn-line" id="turn-line" aria-live="polite"></div>
+        <div class="actions" id="actions" aria-label="Your move"></div>
+        <ol class="narration" id="narration" aria-live="polite"></ol>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="players" id="players" aria-label="Players"></section>
+
+    <section class="card trade-card" id="trade-card" aria-label="Trades" hidden></section>
+
+    <section class="card chart-card" id="chart-card">
+      <div class="card-head">
+        <h2>Win probability</h2>
+        <span class="muted small" id="chart-note">Monte Carlo, heuristic-bot rollouts</span>
+      </div>
+      <div class="chart" id="chart"><p class="empty">Shown from the start of round 2.</p></div>
+    </section>
+
+    <section class="card tabs-card">
+      <div class="tabs" role="tablist">
+        <button role="tab" class="tab" aria-selected="true" data-tab="props" id="tab-props">Your properties</button>
+        <button role="tab" class="tab" aria-selected="false" data-tab="log" id="tab-log">Game log</button>
+      </div>
+      <div class="tab-body" id="panel-props" role="tabpanel" aria-labelledby="tab-props"></div>
+      <div class="tab-body" id="panel-log" role="tabpanel" aria-labelledby="tab-log" hidden></div>
+    </section>
+  </aside>
+</main>
+
+<dialog class="composer" id="composer" aria-labelledby="composer-title">
+  <form method="dialog" id="composer-form">
+    <div class="composer-head">
+      <h2 id="composer-title">Propose a trade</h2>
+      <label class="partner">with
+        <select id="composer-partner"></select>
+      </label>
+    </div>
+    <div class="composer-cols">
+      <fieldset>
+        <legend>You give</legend>
+        <div class="props" id="composer-give"></div>
+      </fieldset>
+      <fieldset>
+        <legend id="composer-get-legend">You get</legend>
+        <div class="props" id="composer-get"></div>
+      </fieldset>
+    </div>
+    <div class="cash-row">
+      <label for="composer-cash">Cash</label>
+      <input type="number" id="composer-cash" min="0" step="10" value="0" inputmode="numeric">
+      <select id="composer-cash-dir" aria-label="Who pays the cash">
+        <option value="give">you pay</option>
+        <option value="take">they pay</option>
+      </select>
+      <span class="muted small" id="composer-cash-note"></span>
+    </div>
+    <div class="preview" id="composer-preview" aria-live="polite"></div>
+    <div class="composer-foot">
+      <button class="btn ghost" value="cancel" type="submit">Cancel</button>
+      <button class="btn primary" id="composer-send" value="send" type="submit">Propose</button>
+    </div>
+  </form>
+</dialog>
+
+<p class="footnote">Unlisted test page. Every move runs in your browser; the game is saved in this browser so a refresh does not lose it.</p>
+<div class="tooltip" id="tooltip" role="status" hidden></div>
+<script src="winchart.js"></script>
+<script type="module" src="play.js"></script>
+</body>
+</html>
