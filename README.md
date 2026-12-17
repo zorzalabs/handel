@@ -13,7 +13,20 @@
 Four recorded games, no install and no API key: every offer, counteroffer, promise and bluff, each
 player's reasoning, and a live win-probability chart.
 
-**Or play one yourself, free and offline** (needs [uv](https://docs.astral.sh/uv/)):
+## [▶ Play against the RL agent](https://zorzalabs.github.io/handel/play/)
+
+Take a seat against the self-play RL agent and two heuristic bots, or pick your own table. It runs
+entirely in your browser: no account, no API key, nothing to install, and it works on a phone.
+
+* **Bots say why.** A bot that turns down your offer tells you in a line ("Not a chance, that finishes
+  your Tulp set."), with its exact numbers one tap away. The RL agent shows the options it weighed.
+* **A daily challenge.** One game a day, the same for everyone, with a result you can share.
+* **The real thing.** The rules and the RL agent are a TypeScript port, checked against the Python
+  engine in CI: the same games event by event, the same move on every recorded decision.
+
+[![The play page: a bot explains why it turned down a trade, next to a live win-probability chart.](docs/play-preview.png)](https://zorzalabs.github.io/handel/play/)
+
+**Or run games yourself, free and offline** (needs [uv](https://docs.astral.sh/uv/)):
 
 ```bash
 git clone https://github.com/zorzalabs/handel && cd handel
