@@ -60,7 +60,8 @@ function seatsOf(kinds: readonly string[]): Seat[] {
 const dayText = (n: number) => new Date(dailyDate(n) + "T12:00:00Z").toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
 
-type Verdict = "accepted" | "declined" | "countered";
+/** The answer to the human's last offer; after a counter-offer, also what the human did with it. */
+type Verdict = "accepted" | "declined" | "countered" | "you_accepted" | "you_declined";
 interface Line { round: number; p: number; text: string; cls: string; reason?: Reason; bubble?: string; promises?: readonly string[] }
 interface Outcome { offer: TradeOffer; by: number; verdict: Verdict; reason: Reason | null; counter: TradeOffer | null }
 
@@ -347,6 +348,10 @@ function absorb(step: Step, events: GameEvent[]): boolean {
     S.outcome = { offer: step.answered, by: step.player, reason: step.reason,
       verdict: t === "AcceptTrade" ? "accepted" : t === "CounterTrade" ? "countered" : "declined",
       counter: t === "CounterTrade" ? (step.action as { offer: TradeOffer }).offer : null };
+  }
+  if (step.human && step.answered && S.outcome?.counter === step.answered) { // the human answered that counter-offer
+    const t = step.action.type;
+    if (t === "AcceptTrade" || t === "RejectTrade") S.outcome = { ...S.outcome, verdict: t === "AcceptTrade" ? "you_accepted" : "you_declined" };
   }
   if (step.events.length === events.length && !S.restoring) requestPoint();
   return shown;
@@ -773,10 +778,12 @@ function renderTradeCard(): void {
   if (!out) return;
   const g = S.game;
   const name = g.seats[out.by].name;
-  const head = { accepted: `${name} accepted your offer`, declined: `${name} declined your offer`, countered: `${name} countered your offer` }[out.verdict];
-  const cls = out.verdict === "accepted" ? "accepted" : out.verdict === "declined" ? "declined" : "";
+  const head = { accepted: `${name} accepted your offer`, declined: `${name} declined your offer`, countered: `${name} countered your offer`,
+    you_accepted: `You accepted ${name}'s counter-offer`, you_declined: `You turned down ${name}'s counter-offer` }[out.verdict];
+  const cls = out.verdict.endsWith("accepted") ? "accepted" : out.verdict.endsWith("declined") ? "declined" : "";
   const box = el("div", `offer-box ${cls}`);
-  box.append(el("div", "verdict", head), sides(out.offer, g.state));
+  // after the human's answer to a counter-offer, the deal shown is the counter-offer's
+  box.append(el("div", "verdict", head), sides(out.verdict.startsWith("you_") ? out.counter! : out.offer, g.state));
   if (out.reason) box.append(reasonEl(out.reason, out.by));
   card.append(el("h2", "", "Your last offer"), box);
 }

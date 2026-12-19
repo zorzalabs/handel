@@ -215,6 +215,9 @@ try {
   await shot("llm-2-counteroffer.png");
   await click(/^Accept/);
   await page.waitForFunction((pos) => window.__play.game.state.owner[pos] === 0, target.pos, { timeout: 10_000 });
+  const card = await page.textContent("#trade-card");
+  check(/You accepted Claude Haiku 5\.5's counter-offer/.test(card) && !/countered your offer/.test(card), `the offer card after accepting the counter-offer: ${card}`);
+  check(/140 fl cash/.test(card), "the offer card does not show the counter-offer's terms");
   await page.click("#tab-log");
   const log = await page.textContent("#panel-log");
   check(log.includes("You don't have the rest of that set anyway") && log.includes("140 fl and it's yours"), "the negotiation's messages are not in the log");

@@ -93,6 +93,80 @@ async function autoplay(until, max = 3000) {
   throw new Error("autoplay did not reach its goal");
 }
 
+/**
+ * A counter-offer, turned down: the offer card must then say "You turned down …'s counter-offer", also after a
+ * reload. At a table of bots only, the test asks a copy of the game (in the page) which offer a bot would
+ * counter, then makes that offer through the page.
+ */
+async function counterGame() {
+  const cp = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  cp.on("pageerror", (e) => problems.push(`counter game: page error: ${e}`));
+  cp.on("console", (m) => { if (m.type() === "error") problems.push(`counter game: console error: ${m.text()}`); });
+  watch(cp);
+  await cp.goto(`${origin}/?seed=1&seats=you,heuristic,heuristic`); // a bot counters early in this game
+  await cp.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+  await cp.click("#intro-ok");
+  await cp.selectOption("#speed", "instant");
+  const state = () => cp.evaluate(() => ({ waiting: window.__play.game.waiting, phase: window.__play.game.state.phase, over: window.__play.game.over,
+    roll: window.__play.waitingForRoll, moves: window.__play.game.moves.length }));
+  const press = async (re) => {
+    const b = cp.locator("#actions button:enabled", { hasText: re }).first();
+    if (await b.count()) { await b.click(); return true; }
+    return false;
+  };
+  let found = null;
+  for (let turn = 0; turn < 80 && !found; turn++) {
+    // play on to my next turn's trading moment
+    const from = (await state()).moves;
+    for (let i = 0; i < 2000; i++) {
+      const st = await state();
+      if (st.over || (st.waiting && st.phase === 2 && st.moves > from)) break;
+      if (!st.waiting && !st.roll) { await cp.waitForTimeout(10); continue; }
+      if (await press(/^Roll the dice|^Buy for|^Roll for doubles|^End turn|^Roll again|^Reject|^Mortgage|^Sell a building/)) continue;
+      await cp.waitForTimeout(10);
+    }
+    if ((await state()).over) break;
+    found = await cp.evaluate(() => {
+      const g = window.__play.game, s = g.state;
+      for (let opp = 0; opp < g.seats.length; opp++) {
+        if (opp === g.human || s.players[opp].bankrupt) continue;
+        for (let pos = 0; pos < 40; pos++) {
+          if (s.owner[pos] !== opp || s.houses[pos] > 0) continue;
+          for (const cash of [20, 60, 120]) {
+            const a = { type: "ProposeTrade", offer: { proposer: g.human, responder: opp, give_props: [], take_props: [pos], give_cash: cash, take_cash: 0, message: "", promises: [] } };
+            if (g.check(a)) continue;
+            const copy = g.constructor.restore(g.save([]), null);
+            copy.play(a);
+            let step;
+            do { step = copy.stepAuto(); } while (step.player !== opp && !copy.waiting && !copy.over);
+            if (step.player === opp && step.action.type === "CounterTrade") return { opp, pos, cash };
+          }
+        }
+      }
+      return null;
+    });
+  }
+  check(found !== null, "counter game: no offer that a bot would counter in 80 turns");
+  if (!found) { await cp.close(); return; }
+  await press(/^Propose a trade/);
+  await cp.selectOption("#composer-partner", String(found.opp));
+  await cp.locator(`#composer-get input[value="${found.pos}"]`).check();
+  await cp.fill("#composer-cash", String(found.cash));
+  await cp.locator("#composer-cash").dispatchEvent("input");
+  await cp.selectOption("#speed", "normal");
+  await cp.click("#composer-send");
+  await cp.waitForFunction(() => window.__play.outcome?.verdict === "countered" && window.__play.game.waiting, null, { timeout: 30_000 });
+  check(/countered your offer/.test(await cp.textContent("#trade-card")), "counter game: the offer card does not show the counter-offer");
+  await press(/^Reject/);
+  const card = async () => cp.textContent("#trade-card");
+  check(/You turned down Heuristic \d's counter-offer/.test(await card()) && !/countered your offer/.test(await card()), `counter game: the offer card after turning down the counter-offer: ${await card()}`);
+  if (shots) await cp.screenshot({ path: join(shots, "4b-turned-down-counter.png") });
+  await cp.reload();
+  await cp.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+  check(/You turned down Heuristic \d's counter-offer/.test(await card()), `counter game: the offer card after a reload: ${await card()}`);
+  await cp.close();
+}
+
 /** A whole game on a phone (390 x 844, touch), tapping as a person would; nothing may be wider than the screen. */
 async function phoneGame() {
   const ctx = await browser.newContext({ ...devices["iPhone 13"], colorScheme: "light" });
@@ -328,6 +402,7 @@ try {
   check(!kinds.includes("llm"), `a link with an LLM seat opened ${kinds} without ?llm=1`);
   await noLLM(fresh3, "LLM link without ?llm=1");
 
+  await counterGame();
   await phoneGame();
   check(external.length === 0, `requests to other hosts: ${[...new Set(external)].join(", ")}`);
   check(llmScripts === 0, "the normal page loaded the LLM code (llm.js)");
