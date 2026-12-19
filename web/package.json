@@ -12,7 +12,8 @@
     "check-site": "node check-site.mjs",
     "parity:policy": "node parity/policy-parity.mjs public/models/handel_rl_final.bin",
     "parity:games": "node parity/games-parity.mjs public/models/handel_rl_final.bin",
-    "parity:browser": "node parity/browser-parity.mjs"
+    "parity:browser": "node parity/browser-parity.mjs",
+    "parity:llm": "node parity/llm-parity.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

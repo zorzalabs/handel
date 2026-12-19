@@ -24,8 +24,8 @@ jobs:
 
   parity:
     # The browser version (web/) must behave exactly like the Python code: Python records reference
-    # games and decision states, and the TypeScript engine, bots and RL agent must reproduce them in
-    # Node and in headless Chromium. Then the play page is played through once.
+    # games and decision states, and the TypeScript engine, bots, RL agent and LLM player must reproduce
+    # them in Node and in headless Chromium. Then the play page is played through once.
     name: Python vs TypeScript parity
     runs-on: ubuntu-latest
     defaults:
@@ -54,10 +54,13 @@ jobs:
         run: |
           uv run python -m handel.rl.web_export states ../models/handel_rl_final.pt "$RUNNER_TEMP/parity/states.json.gz"
           uv run python -m handel.rl.web_export games ../models/handel_rl_final.pt "$RUNNER_TEMP/parity/games.json.gz"
+          uv run python -m handel.llm.web_export "$RUNNER_TEMP/parity/llm-games.json.gz"
       - name: Policy parity (Node)
         run: npm run parity:policy -- "$RUNNER_TEMP/parity/states.json.gz"
       - name: Game parity (Node)
         run: npm run parity:games -- "$RUNNER_TEMP/parity/games.json.gz"
+      - name: LLM player parity (Node, same prompts and moves as Python)
+        run: npm run parity:llm -- "$RUNNER_TEMP/parity/llm-games.json.gz"
       - name: Play page model (Node)
         run: npm test
       - name: Policy and game parity (Chromium, in a Web Worker)
