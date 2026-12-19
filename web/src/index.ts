@@ -27,3 +27,4 @@ export * from "./llm/parsing.js";
 export * from "./llm/client.js";
 export * from "./llm/agent.js";
 export * from "./llm/redact.js";
+export * from "./llm/models.js";

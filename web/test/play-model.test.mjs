@@ -178,3 +178,75 @@ test("the end of a game: standings, share text and link, stats", () => {
   assert.deepEqual(parseStats(JSON.stringify(st)), st);
   assert.deepEqual(parseStats("{broken"), emptyStats());
 });
+
+// --- LLM seats (the page opened with ?llm=1) -------------------------------------------------------
+
+/** A fake model that answers from the prompt alone (the first option, rejects offers), so the same prompt gets the same reply. */
+const fakeModel = (fail = () => false) => ({
+  calls: 0,
+  async complete(model, messages) {
+    this.calls++;
+    if (fail(this.calls)) throw new lib.LLMError("no answer within 90 s");
+    const prompt = messages[1].content;
+    const kind = /^DECISION: (\w+)$/m.exec(prompt)[1];
+    const opts = JSON.parse(/^OPTIONS: (.*)$/m.exec(prompt)[1]);
+    const reply = kind === "manage" ? { actions: opts.slice(0, 1), trade: null } : kind === "raise_funds" ? { actions: opts }
+      : kind === "respond" ? { action: "reject", message: "Not for that price." } : opts[0];
+    const text = JSON.stringify({ ...reply, reasoning: `${model} on ${kind}` });
+    return { text, promptTokens: 1000, completionTokens: 40, cachedTokens: 0, costUsd: 0.001, costKnown: true, seconds: 0.1, model };
+  },
+});
+const LLM_SEATS = [{ kind: "human", name: "You" }, { kind: "llm", name: "Model A", model: "fake/a" },
+  { kind: "heuristic", name: "Heuristic" }, { kind: "llm", name: "Model B", model: "fake/b" }];
+const llmOpts = (seed, client) => ({ llmAgent: (seat, i) => new lib.LLMAgent(client, seat.model,
+  { name: seat.name, fallback: new HeuristicBot(botSeed(seed, i)) }) });
+const simpleHuman = (g) => g.legal().find((a) => a.type === "EndTurn" || a.type === "Buy" || a.type === "RollForDoubles"
+  || a.type === "RejectTrade") ?? g.legal()[0];
+
+async function advance(g, untilMoves = Infinity) {
+  while (!g.over && g.moves.length < untilMoves) {
+    if (g.waiting) g.play(simpleHuman(g));
+    else if (g.llmPending) await g.stepLLM();
+    else g.stepAuto();
+  }
+}
+
+test("LLM seats: they decide through their model, a saved game replays their decisions, then they play on", async () => {
+  const seed = 31;
+  const g = new PlayGame(seed, LLM_SEATS, policy, llmOpts(seed, fakeModel()));
+  assert.throws(() => new PlayGame(seed, LLM_SEATS, policy), /LLM seat/);
+  await advance(g, 40);
+  assert.ok(g.llmMoves.length > 20 && g.llmCost > 0.01);
+  const saved = JSON.parse(JSON.stringify(g.save()));
+  assert.equal(saved.llm.length, g.llmMoves.length);
+  assert.ok(saved.llm.some((m) => m.r?.llm?.reasoning === "fake/a on buy"));
+  // Restored with a client that must not be called while the recorded decisions replay.
+  const replayOnly = fakeModel(() => { throw new Error("called during the replay"); });
+  const back = PlayGame.restore(saved, policy, undefined, llmOpts(seed, replayOnly));
+  assert.deepEqual(back.state.log, g.state.log);
+  assert.equal(back.llmMoves.length, g.llmMoves.length);
+  assert.ok(Math.abs(back.llmCost - g.llmCost) < 1e-12);
+  // Both play on to the end, live: the same game (the agents' memory came back with the save).
+  const fresh = fakeModel();
+  for (const s of back.agents) if (s instanceof lib.LLMAgent) Object.defineProperty(s, "client", { value: fresh });
+  await advance(g);
+  await advance(back);
+  assert.ok(g.over);
+  assert.deepEqual(back.state.log, g.state.log);
+  assert.ok(fresh.calls > 0);
+});
+
+test("LLM seats: a failed call lets the heuristic bot decide, and the step says so", async () => {
+  const seed = 32;
+  const g = new PlayGame(seed, LLM_SEATS, policy, llmOpts(seed, fakeModel((n) => n % 3 === 0)));
+  const notes = [];
+  while (!g.over && g.moves.length < 30) {
+    if (g.waiting) g.play(simpleHuman(g));
+    else if (g.llmPending) { const st = await g.stepLLM(); if (st.reason?.llm) notes.push(st.reason); }
+    else g.stepAuto();
+  }
+  const failed = notes.filter((r) => r.llm.fallback === "api");
+  assert.ok(failed.length > 2 && notes.length > failed.length);
+  assert.match(failed[0].text, /^Model [AB]'s call failed \(no answer within 90 s\): the heuristic bot made this decision\.$/);
+  assert.ok(notes.filter((r) => !r.llm.fallback).every((r) => /^fake\/[ab] on \w+$/.test(r.llm.reasoning)));
+});
