@@ -84,6 +84,14 @@ try {
     const players = await tab.locator("#players > *").count();
     check(players >= 2, `${g.slug}: ${players} players shown`);
     const doc = JSON.parse(readFileSync(join(site, "replays", g.file), "utf8"));
+    await tab.keyboard.press("End");
+    check(await tab.locator("#scrubber").inputValue() === String(doc.frames.length - 1),
+      `${g.slug}: End did not reach the last frame`);
+    await tab.click("#btn-back");
+    await tab.click("#btn-play");
+    await tab.keyboard.press("Home");
+    check(await tab.locator("#scrubber").inputValue() === "0", `${g.slug}: Home did not rewind`);
+    check(await tab.locator("#btn-play").textContent() === "Play", `${g.slug}: Home did not pause`);
     if ((doc.timeline ?? []).length >= 2) {
       // The win-probability chart: one line per player, a hover tooltip, and a click jumps to that round.
       const series = await tab.locator("#chart svg path.series").count();

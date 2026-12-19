@@ -586,6 +586,11 @@
       if (e.key === " ") { e.preventDefault(); S.timer ? pause() : play(); }
       else if (e.key === "ArrowRight") { pause(); setFrame(S.i + 1); }
       else if (e.key === "ArrowLeft") { pause(); setFrame(S.i - 1); }
+      else if (S.doc && (e.key === "Home" || e.key === "End")) {
+        e.preventDefault();
+        pause();
+        setFrame(e.key === "Home" ? 0 : S.doc.frames.length - 1);
+      }
       else if (e.key === "]") jumpTrade(1);
       else if (e.key === "[") jumpTrade(-1);
     });
