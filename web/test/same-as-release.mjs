@@ -1,4 +1,4 @@
-// Plays the same games on the released play page (a git tag, v1.1.0 by default) and on this build,
+// Plays the same games on the released play page (a git tag, v1.2.0 by default) and on this build,
 // with the same clicks, and checks that they look and behave the same: at every
 // checkpoint the screenshots must be identical pixel for pixel, the page's HTML and its saved game
 // and stats byte for byte. (Headless Chromium on CI now and then rounds an anti-aliased curve, such as a
@@ -10,7 +10,7 @@
 // --expect "<scenario> / <checkpoint>" (as the failures name it): its HTML, test hooks and screenshot may
 // differ, and are listed and written to --out; its saved game and stats must still be the same.
 //
-//   node test/same-as-release.mjs [--tag v1.1.0] [--release <built dist/play of the release>] [--out <dir>]
+//   node test/same-as-release.mjs [--tag v1.2.0] [--release <built dist/play of the release>] [--out <dir>]
 //                                 [--expect "desktop / setup dialog"]...
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -24,7 +24,7 @@ const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 /** Checkpoints changed on purpose since the release. */
 const expected = new Set(args.flatMap((a, i) => (args[i - 1] === "--expect" ? [a] : [])));
-const tag = opt("--tag") ?? "v1.1.0";
+const tag = opt("--tag") ?? "v1.2.0";
 const web = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repo = resolve(web, "..");
 const out = resolve(opt("--out") ?? mkdtempSync(join(tmpdir(), "handel-same-")));
