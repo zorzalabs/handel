@@ -4,7 +4,8 @@
 // its turn, plays the game to the end (end screen, share text, stats), then starts a free game from the
 // setup dialog and opens a daily challenge and a shared game by their links. Then it plays a whole
 // game again on a phone-sized touch screen. Fails on console or page errors and on anything missing
-// from the page.
+// from the page. Without ?llm=1 nothing of the hidden LLM opponents may show, and the page may not
+// request anything from another host.
 //
 //   node test/play-page.mjs [--screenshots <dir>] [--seed N]
 import { createServer } from "node:http";
@@ -39,6 +40,26 @@ page.on("console", (m) => { if (m.type() === "error") problems.push(`console err
 page.on("response", (r) => { if (r.status() >= 400) problems.push(`HTTP ${r.status()} ${r.url()}`); });
 if (shots) mkdirSync(shots, { recursive: true });
 const shot = async (name) => { if (shots) await page.screenshot({ path: join(shots, name) }); };
+/** Every request to another host, from every page of the test. */
+const external = [];
+const watch = (p) => p.on("request", (r) => { if (!r.url().startsWith(origin)) external.push(r.url()); });
+watch(page);
+/** The hidden LLM opponents (?llm=1) must leave no trace on the normal page. */
+const LLM_PARTS = "#llm-bar, #llm-fields, #llm-key-dialog, #llm-setup-slot, #composer-message-row, .llm-cost, .ev-talk, .note.llm, .model-id";
+async function noLLM(p, where) {
+  const found = await p.evaluate((sel) => ({
+    parts: [...document.querySelectorAll(sel)].map((e) => e.id || e.className),
+    options: [...document.querySelectorAll("#seat-list option")].filter((o) => /llm|LLM|OpenRouter/.test(o.value + o.textContent)).length,
+    api: window.__play && "llm" in window.__play,
+    text: /OpenRouter|LLM/.test(document.body.innerText),
+    stored: Object.keys(localStorage).filter((k) => /openrouter|llm/i.test(k)),
+  }), LLM_PARTS);
+  check(found.parts.length === 0, `${where}: LLM elements on the normal page: ${found.parts.join(", ")}`);
+  check(found.options === 0, `${where}: LLM seats offered on the normal page`);
+  check(!found.api, `${where}: the page exposes LLM state`);
+  check(!found.text, `${where}: the page mentions LLMs or OpenRouter`);
+  check(found.stored.length === 0, `${where}: LLM settings stored: ${found.stored.join(", ")}`);
+}
 
 const play = () => page.evaluate(() => {
   const p = window.__play;
@@ -72,6 +93,7 @@ async function autoplay(until, max = 3000) {
 async function phoneGame() {
   const ctx = await browser.newContext({ ...devices["iPhone 13"], colorScheme: "light" });
   const ph = await ctx.newPage();
+  watch(ph);
   ph.on("pageerror", (e) => problems.push(`phone: page error: ${e}`));
   ph.on("console", (m) => { if (m.type() === "error") problems.push(`phone: console error: ${m.text()}`); });
   const pshot = async (name) => { if (shots) await ph.screenshot({ path: join(shots, name) }); };
@@ -157,6 +179,7 @@ try {
   check(ib && Math.abs(ib.x + ib.width / 2 - 720) < 20 && ib.y > 20, "the intro is not centred on the screen");
   await shot("0-intro.png");
   check((await play()).moves === 0, "the game went on behind the intro");
+  await noLLM(page, "intro");
   await page.click("#intro-ok");
   let st = await play();
   check(st.seed === seed, `started seed ${st.seed}, not ${seed}`);
@@ -198,7 +221,7 @@ try {
       await page.fill("#composer-cash", "20");
       await page.locator("#composer-cash").dispatchEvent("input");
       check(await page.locator("#composer-send").isEnabled(), "a valid offer cannot be sent");
-      if (tries === 0) await shot("2-trade-composer.png");
+      if (tries === 0) { await shot("2-trade-composer.png"); await noLLM(page, "trade composer"); }
       await page.click("#composer-send");
       await page.waitForFunction(() => window.__play.outcome !== null || !window.__play.game.waiting, null, { timeout: 10_000 });
       await page.waitForFunction(() => window.__play.outcome !== null, null, { timeout: 30_000 });
@@ -252,6 +275,7 @@ try {
   const games = () => page.evaluate(() => Object.values(window.__play.stats.tables).reduce((n, r) => n + r.games, 0));
   check(await games() === 1, "the finished game is not in the stats");
   await shot("5-end-screen.png");
+  await noLLM(page, "end screen");
   await page.click("#end button[value=close]");
   check(await page.locator("#actions button", { hasText: "See the results" }).count() === 1, "no way back to the results");
   await page.reload();
@@ -262,6 +286,7 @@ try {
   // New game: free play at a table of three, from the setup dialog.
   await page.click("#btn-new");
   await page.check('input[name="mode"][value="free"]');
+  await noLLM(page, "setup dialog");
   check((await page.locator("#stats-body").textContent()).includes("RL agent + 2 × heuristic"), "the stats are not in the setup dialog");
   await page.locator("#seat-list li", { hasText: "Heuristic" }).last().getByRole("button", { name: "Remove" }).click();
   await page.locator("#seat-list select").nth(0).selectOption("heuristic_notrade");
@@ -272,22 +297,34 @@ try {
   await page.waitForFunction(() => window.__play.game.seed === 42, null, { timeout: 10_000 });
   check(await page.locator("#players .player").count() === 3, "the free game does not have three players");
   check(/Free play · game 42/.test(await page.textContent("#meta-line")), "the header does not show the free game");
+  await noLLM(page, "free game");
 
   // Links: a daily challenge, and a shared game with its own table.
   const fresh = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   fresh.on("pageerror", (e) => problems.push(`page error: ${e}`));
+  watch(fresh);
   await fresh.goto(`${origin}/?daily=1`);
   await fresh.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   const daily = await fresh.evaluate(() => ({ daily: window.__play.daily, kinds: window.__play.game.seats.map((x) => x.kind) }));
   check(daily.daily === 1 && daily.kinds.join() === "human,rl,heuristic,heuristic", `?daily=1 opened ${JSON.stringify(daily)}`);
   check(/^Daily #1/.test(await fresh.textContent("#meta-line")), "the header does not name the daily challenge");
   const fresh2 = await browser.newPage();
+  watch(fresh2);
   await fresh2.goto(`${origin}/?seed=5&seats=random,you,always_buy`);
   await fresh2.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   const linked = await fresh2.evaluate(() => ({ seed: window.__play.game.seed, human: window.__play.game.human, n: window.__play.game.seats.length }));
   check(linked.seed === 5 && linked.human === 1 && linked.n === 3, `the shared link opened ${JSON.stringify(linked)}`);
+  // A link to an LLM game opens the normal page's default table when ?llm=1 is missing.
+  const fresh3 = await browser.newPage();
+  watch(fresh3);
+  await fresh3.goto(`${origin}/?seed=6&seats=you,llm:anthropic/claude-haiku-5.5,heuristic`);
+  await fresh3.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+  const kinds = await fresh3.evaluate(() => window.__play.game.seats.map((x) => x.kind).join());
+  check(!kinds.includes("llm"), `a link with an LLM seat opened ${kinds} without ?llm=1`);
+  await noLLM(fresh3, "LLM link without ?llm=1");
 
   await phoneGame();
+  check(external.length === 0, `requests to other hosts: ${[...new Set(external)].join(", ")}`);
 } catch (e) {
   problems.push(`test crashed: ${e.stack ?? e}`);
 } finally {

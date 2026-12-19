@@ -25,7 +25,8 @@ jobs:
   parity:
     # The browser version (web/) must behave exactly like the Python code: Python records reference
     # games and decision states, and the TypeScript engine, bots, RL agent and LLM player must reproduce
-    # them in Node and in headless Chromium. Then the play page is played through once.
+    # them in Node and in headless Chromium. Then the play page is played through: normally, with LLM
+    # opponents against a mocked OpenRouter (?llm=1), and next to the last release, which it must match.
     name: Python vs TypeScript parity
     runs-on: ubuntu-latest
     defaults:
@@ -69,3 +70,9 @@ jobs:
           npm run parity:browser -- "$RUNNER_TEMP/parity"
       - name: Play page (Chromium, a whole game through the page)
         run: npm run test:play
+      - name: Play page with LLM opponents (Chromium, OpenRouter mocked, the key checked in every request)
+        run: npm run test:llm
+      - name: Play page the same as v1.1.0 without ?llm=1 (screenshots, HTML, saved games)
+        run: |
+          git fetch --no-tags --depth=1 origin refs/tags/v1.1.0:refs/tags/v1.1.0
+          npm run test:same -- --tag v1.1.0

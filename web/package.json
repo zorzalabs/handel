@@ -9,6 +9,8 @@
     "typecheck": "tsc -p .",
     "test": "node --test test/*.test.mjs",
     "test:play": "node test/play-page.mjs",
+    "test:llm": "node test/play-llm.mjs",
+    "test:same": "node test/same-as-release.mjs",
     "check-site": "node check-site.mjs",
     "parity:policy": "node parity/policy-parity.mjs public/models/handel_rl_final.bin",
     "parity:games": "node parity/games-parity.mjs public/models/handel_rl_final.bin",
