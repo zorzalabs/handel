@@ -4,8 +4,9 @@
 // a message, accepted), answers the model's own offer, and sees its reasoning and messages in the log. Calls
 // that fail let the heuristic bot decide and the log says so; a refused key stops the calls until a new key
 // is entered; the running cost is shown. The key must never appear in any request except in the
-// Authorization header of requests to openrouter.ai, never in a URL, never in storage unless the person
-// asked to remember it, and never in the saved game. Daily challenges stay LLM-free.
+// Authorization header of requests to openrouter.ai, never in a URL, never in localStorage or
+// sessionStorage (a key an earlier version stored is removed), and never in the saved game. The LLM code
+// (llm.js) is loaded only with ?llm=1. Daily challenges stay LLM-free.
 //
 //   node test/play-llm.mjs [--screenshots <dir>]
 import { createServer } from "node:http";
@@ -124,16 +125,28 @@ async function autoplay(until, max = 4000) {
   }
   throw new Error("autoplay did not reach its goal");
 }
-const storage = () => page.evaluate(() => Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])));
+/** Everything the page keeps in this browser: localStorage and sessionStorage. */
+const storage = () => page.evaluate(() => ({
+  ...Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])),
+  ...Object.fromEntries(Object.keys(sessionStorage).map((k) => ["session:" + k, sessionStorage.getItem(k)])),
+}));
+const keyStored = async () => Object.entries(await storage()).filter(([k, v]) => [KEY, KEY2, OLD_KEY].some((x) => v.includes(x) || k.includes(x))).map(([k]) => k);
+const OLD_KEY = "sk-or-v1-handel-test-2222-stored-by-old-version-4d1b";
+const llmScripts = () => requests.filter((r) => new URL(r.url()).pathname.endsWith("/llm.js")).length;
 
 try {
+  // A key that an earlier version stored ("remember on this device") is removed when the page loads.
+  await page.goto(`${origin}/play.css`);
+  await page.evaluate((k) => localStorage.setItem("handel-play/openrouter-key", k), OLD_KEY);
   await page.goto(`${origin}/?llm=1`);
   await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   await page.click("#intro-ok");
   check(page.url().endsWith("/?llm=1"), `the address lost ?llm=1: ${page.url()}`);
   check((await play()).llm !== null, "?llm=1 did not turn on LLM mode");
+  check(llmScripts() === 1, "?llm=1 did not load llm.js once");
+  check((await keyStored()).length === 0, "the key an earlier version stored is still there");
 
-  // Setup: free play, Claude Haiku in seat P1, the key typed in (not remembered).
+  // Setup: free play, Claude Haiku in seat P1, the key typed in (kept in memory only).
   await page.click("#btn-new");
   await page.check('input[name="mode"][value="free"]');
   check(await page.locator("#llm-fields").isVisible(), "the setup dialog has no key field with ?llm=1");
@@ -239,29 +252,25 @@ try {
   check(!/LLM calls stopped/.test(await page.textContent("#llm-bar")), "calls did not resume with a new key");
   check(/LLM calls: \d+ · about \$0\.0\d+ so far · limit \$1\.00/.test(await page.textContent("#llm-bar")), `cost bar: ${await page.textContent("#llm-bar")}`);
 
-  // Reload: the game comes back with Claude's decisions (not asked again); the key was not remembered.
+  // Reload: the game comes back with Claude's decisions (not asked again); the key is gone and asked for again.
   const before = await page.evaluate(() => ({ moves: window.__play.game.moves.length, llm: window.__play.game.llmMoves.length, log: window.__play.game.state.log.length }));
-  let saved = await storage();
-  check(!JSON.stringify(saved).includes(KEY) && !JSON.stringify(saved).includes(KEY2), "a key is in localStorage without 'remember'");
+  check((await keyStored()).length === 0, `the key is stored: ${await keyStored()}`);
+  check(await page.locator("#llm-remember").count() === 0, "there is still a 'remember' option");
   const callsBefore = mock.calls;
   await page.reload();
   await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   const after = await page.evaluate(() => ({ moves: window.__play.game.moves.length, llm: window.__play.game.llmMoves.length, log: window.__play.game.state.log.length }));
   check(after.moves === before.moves && after.llm >= before.llm && after.log >= before.log, `reload lost the game: ${JSON.stringify({ before, after })}`);
-  check(await page.locator("#llm-key-dialog").evaluate((d) => d.open), "no key dialog after a reload without a remembered key");
+  check(await page.locator("#llm-key-dialog").evaluate((d) => d.open), "no key dialog after a reload");
+  check(!(await play()).llm.hasKey, "the key survived a reload");
   check(mock.calls === callsBefore, "the restored game asked the model again");
   await page.fill("#llm-key", KEY);
-  await page.check("#llm-remember");
   await page.click("#llm-key-ok");
-  saved = await storage();
-  check(saved["handel-play/openrouter-key"] === KEY, "'remember' did not keep the key");
-  check(Object.entries(saved).every(([k, v]) => k === "handel-play/openrouter-key" || !v.includes(KEY)), "the key is stored somewhere else too");
-  await page.uncheck("#llm-remember").catch(() => {}); // the dialog is closed: unchecking happens in the setup below
+  check((await keyStored()).length === 0, `the key is stored: ${await keyStored()}`);
+  check(/kept only while this page is open, never saved/.test(await page.textContent("#llm-fields")), "the note does not say the key is never saved");
 
   // Daily challenges stay LLM-free, from the setup dialog and by link.
   await page.click("#btn-new");
-  await page.uncheck("#llm-remember");
-  check(!("handel-play/openrouter-key" in await storage()), "unticking 'remember' did not forget the key");
   await page.check('input[name="mode"][value="daily"]');
   page.once("dialog", (d) => d.accept()); // "Start a new game? The current one will be lost."
   await page.click("#setup-start");
@@ -289,7 +298,7 @@ try {
     const headers = await r.allHeaders().catch(() => r.headers());
     const body = r.postData() ?? "";
     const toOpenRouter = url.origin === "https://openrouter.ai";
-    for (const k of [KEY, KEY2]) {
+    for (const k of [KEY, KEY2, OLD_KEY]) {
       if (r.url().includes(k)) problems.push(`the key is in a URL: ${url.origin}${url.pathname}`);
       if (body.includes(k)) problems.push(`the key is in a request body to ${url.origin}`);
       for (const [h, v] of Object.entries(headers)) {

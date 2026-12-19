@@ -1,6 +1,5 @@
 // The end of a game: the result in words, the text to share, and local win/loss stats.
 import { netWorth } from "../engine/rules.js";
-import { modelName } from "../llm/models.js";
 import type { PlayGame, Seat, SeatKind } from "./game.js";
 
 export interface Standing { seat: number; name: string; kind: SeatKind; worth: number; cash: number; properties: number; out: number | null }
@@ -64,7 +63,9 @@ export function shareLink(base: string, seed: number, seats: Seat[], daily: numb
   return `${base}?seed=${seed}&seats=${tokens.join(",")}` + (llm ? "&llm=1" : "");
 }
 
-/** An LLM seat's model by name ("Claude Haiku 5.5"). */
+/** An LLM seat's model by name ("Claude Haiku 5.5"): the LLM code, loaded only with ?llm=1, sets the names. */
+let modelName = (id: string): string => id.split("/").pop() || id;
+export function useModelNames(f: (id: string) => string): void { modelName = f; }
 const llmLabel = (x: Seat): string => modelName(x.model ?? "");
 
 // --- local stats ----------------------------------------------------------------------------------

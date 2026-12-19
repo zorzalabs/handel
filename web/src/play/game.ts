@@ -12,8 +12,7 @@ import { HeuristicBot } from "../bots/heuristic.js";
 import { makeBot } from "../bots/index.js";
 import { RLAgent } from "../rl/agent.js";
 import type { Policy } from "../rl/policy.js";
-import { LLMAgent, type LLMAgentState } from "../llm/agent.js";
-import { redact } from "../llm/redact.js";
+import type { LLMAgentState, LLMNote } from "../llm/agent.js";
 import { Names, optionLabel, pct, winChance } from "./text.js";
 import { botVoice } from "./voice.js";
 
@@ -48,9 +47,23 @@ export interface LLMReason {
 /** One decision of an LLM seat, as saved: the move, its reason, and the agent's memory afterwards. */
 export interface LLMRecord { a: Action; r: Reason | null; st: LLMAgentState }
 
+/**
+ * An LLM seat's agent (`LLMAgent` in src/llm/agent.ts). Only its type is used here: the LLM code is
+ * loaded by the page only when it is opened with ?llm=1, so this module must not import it.
+ */
+export interface LLMSeatAgent extends Agent {
+  readonly model: string;
+  readonly note: LLMNote | null;
+  decide(s: GameState, p: number, legal: Action[]): Promise<Action>;
+  saveState(): LLMAgentState;
+  loadState(st: LLMAgentState): void;
+}
+
 export interface GameOptions {
   /** The agent for an LLM seat (the page builds it with the player's key and a fallback bot). */
-  llmAgent?: (seat: Seat, index: number) => LLMAgent;
+  llmAgent?: (seat: Seat, index: number) => LLMSeatAgent;
+  /** How model-written text is shown (the page's wording; unchanged when not given). */
+  redact?: (text: string) => string;
 }
 
 export interface Step {
@@ -98,6 +111,7 @@ export class PlayGame {
   /** Recorded LLM decisions still to replay (a restored game). */
   private llmQueue: LLMRecord[] = [];
   private busy = false;
+  private readonly redact: (text: string) => string;
   /** The events before the first decision (the game start and the first player's opening roll). */
   readonly opening: GameEvent[];
   private logSeen: number;
@@ -110,6 +124,7 @@ export class PlayGame {
       throw new Error(`the RL agent plays at tables of at most ${MAX_RL_PLAYERS}`);
     }
     if (seats.some((s) => s.kind === "llm" && (!s.model || !opts.llmAgent))) throw new Error("an LLM seat needs a model and an agent");
+    this.redact = opts.redact ?? ((t) => t);
     this.agents = seats.map((s, i) => (s.kind === "human" ? null
       : s.kind === "rl" ? new RLAgent(policy, botSeed(seed, i), s.name)
       : s.kind === "llm" ? opts.llmAgent!(s, i) : makeBot(s.kind, botSeed(seed, i))));
@@ -149,7 +164,7 @@ export class PlayGame {
     const s = this.state;
     if (this.over || this.waiting || this.llmQueue.length) return false;
     const p = s.decision_player;
-    return this.agents[p] instanceof LLMAgent && !isForced(s, legalActions(s, p));
+    return this.seats[p].kind === "llm" && !isForced(s, legalActions(s, p));
   }
 
   /** What the LLM seats have spent so far (US dollars, as reported or estimated). */
@@ -178,12 +193,12 @@ export class PlayGame {
     let a: Action, reason: Reason | null = null;
     if (isForced(s, acts)) {
       a = acts[0];
-    } else if (this.agents[p] instanceof LLMAgent) { // a restored game: the decision as recorded
+    } else if (this.seats[p].kind === "llm") { // a restored game: the decision as recorded
       const rec = this.llmQueue.shift();
       if (!rec) throw new Error("an LLM seat must decide: call stepLLM()");
       const err = validate(s, p, rec.a);
       if (err) throw new Error(`saved LLM move ${JSON.stringify(rec.a)} does not fit: ${err}`);
-      (this.agents[p] as LLMAgent).loadState(rec.st);
+      (this.agents[p] as LLMSeatAgent).loadState(rec.st);
       a = rec.a;
       reason = rec.r;
       this.llmMoves.push(rec);
@@ -202,7 +217,7 @@ export class PlayGame {
     const s = this.state;
     if (!this.llmPending) throw new Error("no LLM decision is due");
     const p = s.decision_player;
-    const agent = this.agents[p] as LLMAgent;
+    const agent = this.agents[p] as LLMSeatAgent;
     const acts = legalActions(s, p);
     const answered = s.phase === Phase.TRADE_RESPONSE ? s.trade : null;
     this.busy = true;
@@ -216,9 +231,10 @@ export class PlayGame {
     return { player: p, action: a, events: this.newEvents(), reason, human: false, answered };
   }
 
-  private llmReason(agent: LLMAgent, p: number, a: Action): Reason | null {
+  private llmReason(agent: LLMSeatAgent, p: number, a: Action): Reason | null {
     const n = agent.note;
     if (!n) return null;
+    const redact = this.redact;
     const reasoning = redact(n.reasoning);
     const message = a.type === "AcceptTrade" || a.type === "RejectTrade" ? redact(a.message) : "";
     const name = this.seats[p].name;

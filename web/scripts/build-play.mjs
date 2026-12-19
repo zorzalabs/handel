@@ -1,7 +1,8 @@
 // Builds the play page into dist/play: the page, its styles (the replay viewer's plus its own), the
-// shared win-probability chart, the bundled game code, the rollout worker, the policy weights and the
-// social preview image (docs/play-preview.png, made by make-play-preview.mjs). scripts/build_pages.py
-// puts it at /play/ on the site.
+// shared win-probability chart, the bundled game code, the rollout worker, the LLM opponents' code
+// (llm.js, loaded by play.js only with ?llm=1, so it is not part of play.js), the policy weights and
+// the social preview image (docs/play-preview.png, made by make-play-preview.mjs).
+// scripts/build_pages.py puts it at /play/ on the site.
 //
 //   node scripts/build-play.mjs [--dev]
 import { build } from "esbuild";
@@ -16,9 +17,15 @@ const dev = process.argv.includes("--dev");
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "models"), { recursive: true });
+/** play.js loads llm.js at run time (import("./llm.js")): keep that import as it is. */
+const llmApart = {
+  name: "llm-apart",
+  setup(b) { b.onResolve({ filter: /^\.\/llm\.js$/ }, (args) => ({ path: args.path, external: true })); },
+};
 await build({
-  entryPoints: { play: join(web, "src/play/main.ts"), winprob: join(web, "src/play/winprob.worker.ts") },
+  entryPoints: { play: join(web, "src/play/main.ts"), winprob: join(web, "src/play/winprob.worker.ts"), llm: join(web, "src/play/llm.ts") },
   outdir: out, bundle: true, format: "esm", target: "es2022", minify: !dev, sourcemap: dev, logLevel: "warning",
+  plugins: [llmApart],
 });
 const copies = [
   [join(web, "play/index.html"), "index.html"],

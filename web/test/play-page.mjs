@@ -4,8 +4,8 @@
 // its turn, plays the game to the end (end screen, share text, stats), then starts a free game from the
 // setup dialog and opens a daily challenge and a shared game by their links. Then it plays a whole
 // game again on a phone-sized touch screen. Fails on console or page errors and on anything missing
-// from the page. Without ?llm=1 nothing of the hidden LLM opponents may show, and the page may not
-// request anything from another host.
+// from the page. Without ?llm=1 nothing of the hidden LLM opponents may show, their code (llm.js) may
+// not be loaded, and the page may not request anything from another host.
 //
 //   node test/play-page.mjs [--screenshots <dir>] [--seed N]
 import { createServer } from "node:http";
@@ -42,7 +42,11 @@ if (shots) mkdirSync(shots, { recursive: true });
 const shot = async (name) => { if (shots) await page.screenshot({ path: join(shots, name) }); };
 /** Every request to another host, from every page of the test. */
 const external = [];
-const watch = (p) => p.on("request", (r) => { if (!r.url().startsWith(origin)) external.push(r.url()); });
+let llmScripts = 0;
+const watch = (p) => p.on("request", (r) => {
+  if (!r.url().startsWith(origin)) external.push(r.url());
+  if (new URL(r.url()).pathname.endsWith("/llm.js")) llmScripts++;
+});
 watch(page);
 /** The hidden LLM opponents (?llm=1) must leave no trace on the normal page. */
 const LLM_PARTS = "#llm-bar, #llm-fields, #llm-key-dialog, #llm-setup-slot, #composer-message-row, .llm-cost, .ev-talk, .note.llm, .model-id";
@@ -245,6 +249,7 @@ try {
   }
   check(declined !== null, "no opponent declined an offer in 12 tries");
 
+
   // Reload: the same game comes back at the same point, the bots' reasons included.
   const before = await play();
   const reasonsBefore = await page.evaluate(() => window.__play.lines.filter((l) => l.reason).map((l) => l.text));
@@ -325,6 +330,7 @@ try {
 
   await phoneGame();
   check(external.length === 0, `requests to other hosts: ${[...new Set(external)].join(", ")}`);
+  check(llmScripts === 0, "the normal page loaded the LLM code (llm.js)");
 } catch (e) {
   problems.push(`test crashed: ${e.stack ?? e}`);
 } finally {

@@ -3,8 +3,8 @@
 // out at the chosen speed; win probabilities come from a Web Worker (winprob.worker.ts).
 //
 // LLM opponents (Claude or any OpenRouter model, with the player's own key) exist only on the page
-// opened with ?llm=1: everything for them is created by this script in that mode, and the page
-// otherwise looks and behaves as without them. See "LLM opponents" below.
+// opened with ?llm=1: their code (llm.ts, built into llm.js) is loaded only then, creates everything
+// for them, and the page otherwise looks and behaves as without them. `LL` is that module, or null.
 import { tradeOffer, type Action, type TradeOffer } from "../engine/actions.js";
 import { BOARD, GROUP_MEMBERS, GROUPS, PROPERTY_POSITIONS, unmortgageCost } from "../engine/board.js";
 import { netWorth } from "../engine/rules.js";
@@ -12,15 +12,10 @@ import { bareClone } from "../engine/rollout.js";
 import { toSnapshot } from "../engine/snapshot.js";
 import { Phase, type GameEvent, type GameState } from "../engine/state.js";
 import { Policy } from "../rl/policy.js";
-import { makeBot } from "../bots/index.js";
-import { botSeed } from "../engine/runner.js";
-import { LLMAgent } from "../llm/agent.js";
-import { OpenRouterClient } from "../llm/client.js";
-import { LLM_MODELS, LLM_PARAMS, PRICING, cacheSystemFor, modelName, validModelId } from "../llm/models.js";
-import { redact } from "../llm/redact.js";
-import { MAX_RL_PLAYERS, PlayGame, SEAT_DESCRIPTIONS, type GameOptions, type LLMRecord, type Reason, type SaveData, type Seat, type SeatKind, type Step } from "./game.js";
+import { MAX_RL_PLAYERS, PlayGame, SEAT_DESCRIPTIONS, type Reason, type SaveData, type Seat, type SeatKind, type Step } from "./game.js";
 import { dailyDate, dailyNumber, dailySeats, dailySeed } from "./daily.js";
-import { parseStats, record, seatToken, shareLink, shareText, summarize, tableKey, type GameSummary, type Stats } from "./results.js";
+import { parseStats, record, seatToken, shareLink, shareText, summarize, tableKey, useModelNames, type GameSummary, type Stats } from "./results.js";
+import type { LLMPage } from "./llm.js";
 import { KEY_EVENTS, eventText, fl, pct, setsCompleted, space } from "./text.js";
 
 interface WinChart { setNow(round: number): void }
@@ -54,7 +49,8 @@ function seatsOf(kinds: readonly string[]): Seat[] {
     seen.set(k, n);
     if (k.startsWith("llm:")) {
       const model = k.slice(4);
-      return { kind: "llm", name: count(k) > 1 ? `${modelName(model)} ${n}` : modelName(model), model };
+      const name = LL ? LL.modelName(model) : model;
+      return { kind: "llm", name: count(k) > 1 ? `${name} ${n}` : name, model };
     }
     const kind = k as SeatKind;
     return { kind, name: count(k) > 1 ? `${KIND_NAMES[kind]} ${n}` : kind === "heuristic" ? "Heuristic bot" : KIND_NAMES[kind] };
@@ -118,33 +114,24 @@ const S = {
   cellTimer: 0,
 };
 
-/** LLM opponents: only with ?llm=1 (or when the saved game has LLM seats). The key lives here, in memory. */
-const L = {
-  on: false,
-  key: "",
-  remember: false, // the key is also in localStorage (LLM_KEY_STORE)
-  cap: 1, // US dollars per game
-  client: null as OpenRouterClient | null, // this game's, when it has LLM seats
-  thinking: null as { p: number; since: number } | null,
-  timer: 0,
-  stopShown: "", // the stop reason already in the log
-};
-const LLM_KEY_STORE = "handel-play/openrouter-key";
-const LLM_CAP_STORE = "handel-play/llm-cap";
-const NO_KEY = "no OpenRouter key entered";
+/** The LLM opponents' module (llm.ts): loaded only with ?llm=1 or when the saved game has LLM seats. */
+let LL: LLMPage | null = null;
+/** Where an earlier version kept an OpenRouter key when asked to; keys are no longer stored, and any left is removed. */
+const OLD_KEY_STORE = "handel-play/openrouter-key";
 
 // --- start, save, restore -----------------------------------------------------------------
 
 async function init(): Promise<void> {
   S.stats = parseStats(localStorage.getItem(STATS_KEY));
+  try { localStorage.removeItem(OLD_KEY_STORE); } catch { /* storage blocked */ }
   const saved = readSave();
-  L.on = new URLSearchParams(location.search).get("llm") === "1" || !!saved?.seats?.some?.((x) => x.kind === "llm");
+  if (new URLSearchParams(location.search).get("llm") === "1" || saved?.seats?.some?.((x) => x.kind === "llm")) await loadLLM();
   bindControls();
   const res = await fetch("models/handel_rl_final.bin");
   if (!res.ok) throw new Error(`could not load the RL agent's weights (HTTP ${res.status})`);
   S.policy = Policy.fromBytes(await res.arrayBuffer());
   const linked = linkedGame();
-  if (location.search) history.replaceState(null, "", location.pathname + (L.on ? "?llm=1" : ""));
+  if (location.search) history.replaceState(null, "", location.pathname + (LL ? "?llm=1" : ""));
   const sameGame = (d: SaveData | null, l: Wanted) => !!d && d.seed === l.seed && (d.daily ?? null) === l.daily
     && JSON.stringify(d.seats) === JSON.stringify(l.seats);
   const inProgress = !!saved && saved.moves.length > 0 && !saved.recorded;
@@ -182,7 +169,7 @@ function linkedGame(): Wanted | null {
   let kinds: string[] = DEFAULT_KINDS;
   if (q.has("seats")) {
     const ks = q.get("seats")!.split(",").map((k) => (k === "you" ? "human" : k));
-    const known = (k: string) => (k in KIND_NAMES && k !== "llm") || (L.on && k.startsWith("llm:") && validModelId(k.slice(4)));
+    const known = (k: string) => (k in KIND_NAMES && k !== "llm") || (!!LL && k.startsWith("llm:") && LL.validModelId(k.slice(4)));
     if (ks.every(known) && !seatProblem(ks)) kinds = ks as SeatKind[];
   }
   return { seed, seats: seatsOf(kinds), daily: null };
@@ -211,7 +198,7 @@ function resetView(): void {
 /** Rebuild a saved game, its log and its opponents' reasons included. False if the save does not replay. */
 function restoreGame(saved: SaveData): boolean {
   try {
-    const g = PlayGame.begin(saved, S.policy, gameOptions(saved.seed, saved.seats, saved.llm ?? []));
+    const g = PlayGame.begin(saved, S.policy, LL ? LL.gameOptions(saved.seed, saved.seats, saved.llm ?? []) : {});
     newWorker();
     S.game = g;
     resetView();
@@ -227,7 +214,7 @@ function restoreGame(saved: SaveData): boolean {
     addInfo("Game restored from this browser.");
     if (g.over) finishGame(false);
     requestPoint();
-    askKeyIfNeeded();
+    LL?.askKeyIfNeeded();
     return true;
   } catch (err) {
     S.restoring = false;
@@ -238,7 +225,7 @@ function restoreGame(saved: SaveData): boolean {
 
 function startGame(seed: number, seats: Seat[], daily: number | null): void {
   newWorker();
-  S.game = new PlayGame(seed, seats, S.policy, gameOptions(seed, seats, []));
+  S.game = new PlayGame(seed, seats, S.policy, LL ? LL.gameOptions(seed, seats, []) : {});
   resetView();
   S.daily = daily;
   S.recorded = false;
@@ -258,7 +245,7 @@ function startGame(seed: number, seats: Seat[], daily: number | null): void {
   } else for (const e of log) addEventLine(e);
   save();
   requestPoint();
-  askKeyIfNeeded();
+  LL?.askKeyIfNeeded();
 }
 
 function readSave(): SaveData | null {
@@ -285,7 +272,7 @@ function schedule(ms: number): void {
 function loop(): void {
   S.timer = 0;
   if (($("intro") as HTMLDialogElement).open) { schedule(250); return; } // opponents wait while the intro is open
-  if (L.on && (document.getElementById("llm-key-dialog") as HTMLDialogElement | null)?.open) { schedule(250); return; }
+  if (LL?.waiting()) { schedule(250); return; } // and while the LLM key dialog is open
   if (S.view) { render(); return; } // waiting for "Roll the dice"
   const t0 = performance.now();
   for (;;) {
@@ -297,7 +284,7 @@ function loop(): void {
       render();
       return;
     }
-    if (L.on && g.llmPending) { void thinkLLM(g); return; } // an LLM seat asks its model: wait for it
+    if (LL && g.llmPending) { void LL.think(g); return; } // an LLM seat asks its model: wait for it
     const before = bareClone(g.state);
     const step = g.stepAuto();
     const delay = showStep(step, before);
@@ -353,10 +340,7 @@ function absorb(step: Step, events: GameEvent[]): boolean {
   for (const e of events) shown = addEventLine(e) || shown;
   const g = S.game;
   let why = step.reason && (step.action.type !== "EndTurn" || !!step.reason.llm);
-  if (why && step.reason!.llm?.fallback === "api" && L.client?.stopped) { // calls stopped: say so once, not at every decision
-    if (L.stopShown === step.reason!.llm.error) why = false;
-    else L.stopShown = step.reason!.llm.error;
-  }
+  if (why && LL?.repeatsStop(step.reason!)) why = false; // LLM calls stopped: said once, not at every decision
   if (why) { addLine({ round: g.state.round, p: step.player, text: step.reason!.text, cls: "why", reason: step.reason! }); shown = true; }
   if (step.answered && step.answered.proposer === g.human && !step.human) {
     const t = step.action.type;
@@ -393,7 +377,7 @@ function addEventLine(e: GameEvent): boolean {
   const text = eventText(e, S.game.names);
   if (!text) return false;
   const p = e.ev === "game_over" ? (e.winner as number) : typeof e.p === "number" ? e.p : -1;
-  addLine({ round: e.round as number, p, text, cls: KEY_EVENTS.has(e.ev as string) ? "key" : "", ...(L.on ? eventTalk(e) : {}) });
+  addLine({ round: e.round as number, p, text, cls: KEY_EVENTS.has(e.ev as string) ? "key" : "", ...LL?.eventTalk(e) });
   return true;
 }
 
@@ -404,7 +388,7 @@ function addLine(line: Line): void {
   const log = $("panel-log");
   const prev = S.lines[S.lines.length - 2];
   if (!prev || prev.round !== line.round) log.append(el("div", "muted small", `Round ${line.round + 1}`));
-  if (line.cls === "why" && line.reason?.llm) log.append(llmNote(line.p, line.reason));
+  if (line.cls === "why" && line.reason?.llm && LL) log.append(LL.note(line.p, line.reason));
   else if (line.cls === "why") {
     const note = el("div", "note" + (S.game.seats[line.p]?.kind === "rl" ? " rl" : line.reason?.voice ? " voice" : ""));
     if (line.reason?.voice) note.append(badge(line.p), " ", voiceEl(line.reason));
@@ -488,7 +472,7 @@ function buildPlayers(): void {
     card.append(row, el("div", "kind", seat.kind === "llm" ? `LLM · ${seat.model}` : SEAT_DESCRIPTIONS[seat.kind]), money, el("div", "status"));
     root.append(card);
   });
-  if (L.on) buildLLMBar();
+  LL?.buildBar();
 }
 
 function renderBoard(s: GameState): void {
@@ -556,12 +540,12 @@ function render(): void {
   renderTradeCard();
   renderProps();
   renderChart();
-  if (L.on) renderLLMBar();
+  LL?.renderBar();
   ($("btn-skip") as HTMLButtonElement).disabled = g.over || g.waiting || !!S.view;
   // For tests and for anyone curious in the console.
   window.__play = { game: g, board: BOARD, timeline: S.timeline, lines: S.lines, outcome: S.outcome, waitingForRoll: !!S.view,
     daily: S.daily, summary: S.summary, stats: S.stats,
-    ...(L.on ? { llm: { thinking: L.thinking, cost: g.llmCost, stopped: L.client?.stopped ?? "", hasKey: !!L.key } } : {}) };
+    ...(LL ? { llm: LL.testState(g) } : {}) };
 }
 
 function renderTurnLine(): void {
@@ -578,8 +562,9 @@ function renderTurnLine(): void {
     return;
   }
   const p = g.state.decision_player;
-  if (L.thinking) {
-    line.append(badge(p), el("span", "", `${g.seats[p].name} is thinking…`), el("span", "muted", `${Math.floor((performance.now() - L.thinking.since) / 1000)} s`));
+  const thinking = LL?.thinking();
+  if (thinking) {
+    line.append(badge(p), el("span", "", `${g.seats[p].name} is thinking…`), el("span", "muted", `${Math.floor((performance.now() - thinking.since) / 1000)} s`));
     return;
   }
   line.append(badge(p), el("span", "", `${g.seats[p].name} is playing`), el("span", "muted", S.skipping ? "· skipping to your turn" : ""));
@@ -742,9 +727,9 @@ function sides(o: TradeOffer, s: GameState): HTMLElement {
 function offerBox(o: TradeOffer, label: string, cls = ""): HTMLElement {
   const box = el("div", `offer-box ${cls}`.trim());
   box.append(el("div", "label", label), sides(o, S.game.state));
-  const fromLLM = S.game.seats[o.proposer]?.kind === "llm";
-  if (o.message) box.append(el("div", "bubble", `“${fromLLM ? redact(o.message) : o.message}”`));
-  for (const pr of o.promises) box.append(el("div", "promise", fromLLM ? redact(pr) : pr));
+  const shown = (t: string) => (LL && S.game.seats[o.proposer]?.kind === "llm" ? LL.redact(t) : t);
+  if (o.message) box.append(el("div", "bubble", `“${shown(o.message)}”`));
+  for (const pr of o.promises) box.append(el("div", "promise", shown(pr)));
   return box;
 }
 
@@ -762,7 +747,7 @@ function voiceEl(r: Reason): HTMLElement {
 
 function reasonEl(r: Reason, p: number): HTMLElement {
   const d = el("div", "reason" + (r.options ? " rl-reason" : ""));
-  if (r.llm) { d.append(...llmReasonParts(r)); return d; }
+  if (r.llm && LL) { d.append(...LL.reasonParts(r)); return d; }
   if (r.voice) { d.append(voiceEl(r)); return d; }
   if (!r.options) { d.textContent = r.text; return d; }
   d.append(el("div", "", `${S.game.seats[p].name}'s top options:`));
@@ -856,7 +841,7 @@ function openComposer(mode: "propose" | "counter"): void {
     if (o.give_cash) { cash = o.give_cash; dir = "take"; } else if (o.take_cash) { cash = o.take_cash; dir = "give"; }
   } else if (S.composer.partner >= 0 && others.includes(S.composer.partner)) partner.value = String(S.composer.partner);
   fillComposer(Number(partner.value), give, take);
-  if (L.on) ($("composer-message") as HTMLInputElement).value = "";
+  LL?.clearMessage();
   ($("composer-cash") as HTMLInputElement).value = String(cash);
   ($("composer-cash-dir") as HTMLSelectElement).value = dir;
   updatePreview();
@@ -892,7 +877,7 @@ function fillComposer(partner: number, give: readonly number[] = [], take: reado
   };
   list($("composer-give"), g.human, give);
   list($("composer-get"), partner, take);
-  if (L.on) $("composer-message-row").hidden = g.seats[partner].kind !== "llm";
+  LL?.showMessage(g.seats[partner].kind === "llm");
 }
 
 function composedOffer(): TradeOffer {
@@ -901,7 +886,7 @@ function composedOffer(): TradeOffer {
   const raw = Number(($("composer-cash") as HTMLInputElement).value);
   const cash = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
   const dir = ($("composer-cash-dir") as HTMLSelectElement).value;
-  const message = L.on && g.seats[S.composer.partner].kind === "llm" ? ($("composer-message") as HTMLInputElement).value.trim().slice(0, 500) : "";
+  const message = LL && g.seats[S.composer.partner].kind === "llm" ? LL.message() : "";
   return tradeOffer({ proposer: g.human, responder: S.composer.partner, give_props: picked("composer-give"),
     take_props: picked("composer-get"), give_cash: dir === "give" ? cash : 0, take_cash: dir === "take" ? cash : 0, ...(message ? { message } : {}) });
 }
@@ -976,8 +961,7 @@ function seatProblem(kinds: readonly string[]): string {
   if (kinds.includes("rl") && kinds.length > MAX_RL_PLAYERS) {
     return `The RL agent was trained for tables of up to ${MAX_RL_PLAYERS} players: remove an opponent or the RL agent.`;
   }
-  if (kinds.some((k) => k.startsWith("llm:") && !validModelId(k.slice(4)))) return "Enter an OpenRouter model id (vendor/model) for each LLM seat.";
-  return "";
+  return LL?.setupProblem(kinds) ?? "";
 }
 
 function openSetup(): void {
@@ -991,7 +975,7 @@ function openSetup(): void {
     : played ? `Played: ${played.won ? "won" : "lost"} in ${played.rounds} rounds. You can play it again; only your first try counts.` : "";
   ($("setup-form").querySelector<HTMLInputElement>(`input[value="${played || current ? "free" : "daily"}"]`)!).checked = true;
   S.setupKinds = S.daily ? [...DEFAULT_KINDS] : S.game.seats.map(seatToken);
-  if (L.on) $("llm-setup-slot").append($("llm-fields"));
+  LL?.setupOpened();
   ($("seed-input") as HTMLInputElement).value = String(randomSeed());
   renderSetup();
   renderStats();
@@ -1015,22 +999,10 @@ function renderSetup(): void {
       const sel = el("select");
       sel.setAttribute("aria-label", `Seat P${i}`);
       for (const o of OPPONENT_KINDS) sel.append(new Option(KIND_LABELS[o], o, false, o === k));
-      const custom = L.on && k.startsWith("llm:") && !LLM_MODELS.some((m) => k === `llm:${m.id}`);
-      if (L.on) {
-        for (const m of LLM_MODELS) sel.append(new Option(`${m.name} (LLM, your key)`, `llm:${m.id}`, false, k === `llm:${m.id}`));
-        sel.append(new Option("Other OpenRouter model…", "llm:other", false, custom));
-      }
+      const id = LL?.seatChoices(sel, k, i, (kind) => { kinds[i] = kind; renderSetupProblem(); });
       sel.addEventListener("change", () => { kinds[i] = sel.value === "llm:other" ? "llm:" : sel.value; renderSetup(); });
       row.append(sel);
-      if (custom) {
-        const id = el("input", "model-id");
-        id.placeholder = "vendor/model, e.g. openai/gpt-5.2";
-        id.value = k.slice(4);
-        id.setAttribute("aria-label", `Model for seat P${i}`);
-        id.spellcheck = false;
-        id.addEventListener("input", () => { kinds[i] = "llm:" + id.value.trim(); renderSetupProblem(); });
-        row.append(id);
-      }
+      if (id) row.append(id);
     }
     const up = button("↑", "small ghost", () => { [kinds[i - 1], kinds[i]] = [kinds[i], kinds[i - 1]]; renderSetup(); }, "Move up");
     const down = button("↓", "small ghost", () => { [kinds[i + 1], kinds[i]] = [kinds[i], kinds[i + 1]]; renderSetup(); }, "Move down");
@@ -1054,7 +1026,7 @@ function renderSetupProblem(): void {
   const free = (document.querySelector<HTMLInputElement>('input[name="mode"]:checked')?.value ?? "daily") === "free";
   const kinds = S.setupKinds;
   const seed = Number(($("seed-input") as HTMLInputElement).value);
-  const noKey = L.on && kinds.some((k) => k.startsWith("llm:")) && !L.key ? "Enter your OpenRouter key below to seat an LLM." : "";
+  const noKey = LL?.missingKey(kinds) ?? "";
   const problem = free ? seatProblem(kinds) || (Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff ? "" : "The seed is a whole number from 0.") || noKey : "";
   $("setup-problem").textContent = problem;
   ($("setup-start") as HTMLButtonElement).disabled = !!problem;
@@ -1127,7 +1099,7 @@ function openEnd(): void {
   $("end-stats").textContent = (r ? `Against ${tableKey(g.seats)} in this browser: ${r.games} ${r.games === 1 ? "game" : "games"}, `
     + `${r.wins} won, ${r.losses} lost.` : "")
     + (first ? ` Daily #${sum.daily}, first try: ${first.won ? "won" : "lost"} in ${first.rounds} rounds.` : "")
-    + (g.seats.some((x) => x.kind === "llm") ? ` The LLM seats' calls cost about ${usd(g.llmCost)}.` : "");
+    + (LL?.costNote(g) ?? "");
   dlg.returnValue = "";
   if (!dlg.open) dlg.showModal();
 }
@@ -1206,7 +1178,6 @@ function bindControls(): void {
     updatePreview();
   });
   $("composer-cash").addEventListener("input", updatePreview);
-  if (L.on) bindLLMControls();
   $("composer-cash-dir").addEventListener("change", updatePreview);
   ($("composer") as HTMLDialogElement).addEventListener("close", () => {
     const dlg = $("composer") as HTMLDialogElement;
@@ -1217,219 +1188,23 @@ function bindControls(): void {
 }
 
 // --- LLM opponents (only with ?llm=1) ----------------------------------------------------------------
-//
-// Claude, or any OpenRouter model, in a seat, with the player's own key: kept in memory (L.key), and in
-// localStorage only when the player ticks "Remember on this device". The key is only ever sent to
-// openrouter.ai, in the Authorization header (src/llm/client.ts); it is not part of the saved game.
-// A call that fails or times out lets the heuristic bot make that decision, and the log says so.
 
-const usd = (x: number) => `$${x < 0.1 ? x.toFixed(4) : x.toFixed(2)}`;
-const KIND_WORDS: Record<string, string> = { buy: "buying", jail: "in jail", manage: "its turn", raise_funds: "raising cash", respond: "answering an offer" };
-
-/** The LLM seats' agents for a new game: a client with the player's key and the game's cap, a heuristic bot as fallback. */
-function gameOptions(seed: number, seats: Seat[], records: readonly LLMRecord[]): GameOptions {
-  L.client?.abort();
-  L.client = null;
-  L.stopShown = "";
-  stopThinking();
-  if (!seats.some((x) => x.kind === "llm")) return {};
-  const spent = records.reduce((t, m) => t + (m.r?.llm?.costUsd ?? 0), 0);
-  const client = new OpenRouterClient(L.key, { capUsd: L.cap, spentUsd: spent, pricing: PRICING });
-  if (!L.key) client.stopped = NO_KEY;
-  L.client = client;
-  return {
-    llmAgent: (seat, i) => new LLMAgent(client, seat.model!, { name: seat.name, params: LLM_PARAMS, managePolicy: "opportunity",
-      historyEvents: 12, cacheSystem: cacheSystemFor(seat.model!), fallback: makeBot("heuristic", botSeed(seed, i)) }),
-  };
-}
-
-function stopThinking(): void {
-  clearInterval(L.timer);
-  L.timer = 0;
-  L.thinking = null;
-}
-
-/** An LLM seat's decision: wait for its model, then go on as after any opponent's step. */
-async function thinkLLM(g: PlayGame): Promise<void> {
-  if (L.thinking) return;
-  const before = bareClone(g.state);
-  L.thinking = { p: g.state.decision_player, since: performance.now() };
-  L.timer = window.setInterval(() => { if (S.game === g && L.thinking) renderTurnLine(); }, 1000);
-  render();
-  let step: Step;
-  try {
-    step = await g.stepLLM();
-  } catch (err) {
-    if (S.game !== g) return;
-    stopThinking();
-    console.error(err);
-    addInfo(`An LLM seat could not move: ${(err as Error).message ?? err}`);
-    render();
-    return;
-  }
-  if (S.game !== g) return; // a new game started meanwhile
-  stopThinking();
-  const delay = showStep(step, before);
-  save();
-  if (delay === null) return;
-  render();
-  schedule(delay);
-}
-
-/** What a trade event's speaker said (LLM seats, and the human talking to them): shown under the event. */
-function eventTalk(e: GameEvent): Pick<Line, "bubble" | "promises"> {
-  const seats = S.game.seats;
-  const talks = (p: number) => seats[p]?.kind === "llm" || p === S.game.human;
-  const shown = (p: number, t: string) => (seats[p]?.kind === "llm" ? redact(t) : t);
-  if (e.ev === "trade_proposed" || e.ev === "trade_countered") {
-    const o = e.offer as TradeOffer;
-    if (!talks(o.proposer)) return {};
-    return { ...(o.message ? { bubble: shown(o.proposer, o.message) } : {}),
-      ...(o.promises.length ? { promises: o.promises.map((x) => shown(o.proposer, x)) } : {}) };
-  }
-  const p = e.p as number;
-  if ((e.ev === "trade_accepted" || e.ev === "trade_rejected") && e.message && talks(p)) return { bubble: shown(p, e.message as string) };
-  return {};
-}
-
-/** An LLM seat's decision in the log: what it was deciding, its reasoning (or the fallback), what it cost. */
-function llmNote(p: number, r: Reason): HTMLElement {
-  const n = el("div", "note llm" + (r.llm!.fallback ? " fallback" : ""));
-  const who = el("div", "who");
-  who.append(badge(p), el("span", "", `${S.game.seats[p].name} · ${KIND_WORDS[r.llm!.kind] ?? r.llm!.kind}`));
-  n.append(who, ...llmReasonParts(r));
-  return n;
-}
-
-function llmReasonParts(r: Reason): HTMLElement[] {
-  const x = r.llm!;
-  const out: HTMLElement[] = [];
-  if (x.message) out.push(el("div", "bubble", `“${x.message}”`));
-  if (x.fallback) out.push(el("p", "fallback", r.text));
-  else if (x.reasoning) out.push(el("p", "", x.reasoning));
-  const cost = x.costKnown ? usd(x.costUsd) : "cost not reported";
-  out.push(el("div", "llm-cost muted small", x.calls ? `${x.calls} call${x.calls > 1 ? "s" : ""} · ${x.seconds.toFixed(1)} s · ${cost}` : "no call made"));
-  return out;
-}
-
-/** The running cost of the LLM seats, under the players (games with LLM seats only). */
-function buildLLMBar(): void {
-  document.getElementById("llm-bar")?.remove();
-  if (!S.game.seats.some((x) => x.kind === "llm")) return;
-  const bar = el("section", "card llm-bar");
-  bar.id = "llm-bar";
-  bar.setAttribute("aria-label", "LLM calls");
-  $("players").after(bar);
-}
-
-function renderLLMBar(): void {
-  const bar = document.getElementById("llm-bar");
-  if (!bar) return;
-  const g = S.game;
-  const calls = g.llmMoves.reduce((t, m) => t + (m.r?.llm?.calls ?? 0), 0);
-  const unknown = g.llmMoves.some((m) => m.r?.llm && m.r.llm.calls && !m.r.llm.costKnown);
-  const row = el("div", "row spread");
-  row.append(el("span", "", `LLM calls: ${calls} · about ${usd(g.llmCost)} so far${unknown ? " (some not reported)" : ""} · limit ${usd(L.cap)}`),
-    button("Key and limit…", "small ghost", openKeyDialog));
-  bar.replaceChildren(row);
-  const stopped = L.client?.stopped;
-  if (stopped) bar.append(el("div", "warn small", `LLM calls stopped: ${stopped}. The heuristic bot plays the LLM seats until you enter a key or raise the limit.`));
-}
-
-function openKeyDialog(): void {
-  const dlg = $("llm-key-dialog") as HTMLDialogElement;
-  $("llm-dialog-slot").append($("llm-fields"));
-  ($("llm-key") as HTMLInputElement).value = L.key;
-  if (!dlg.open) dlg.showModal();
-}
-
-/** A game with LLM seats and no key yet (a restored game, a link): ask for one. */
-function askKeyIfNeeded(): void {
-  if (L.on && L.client && !L.key) openKeyDialog();
-}
-
-function bindLLMControls(): void {
-  try {
-    const k = localStorage.getItem(LLM_KEY_STORE);
-    if (k) { L.key = k; L.remember = true; }
-    const cap = Number(localStorage.getItem(LLM_CAP_STORE));
-    if (cap > 0) L.cap = cap;
-  } catch { /* storage blocked */ }
-  const store = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* blocked */ } };
-
-  // The key, "remember", the cap and the note: one set of fields, shown in the setup dialog or the key dialog.
-  const box = el("fieldset", "llm-fields");
-  box.id = "llm-fields";
-  box.append(el("legend", "", "LLM opponents: your OpenRouter key"));
-  const key = el("input");
-  Object.assign(key, { id: "llm-key", type: "password", autocomplete: "off", spellcheck: false, placeholder: "sk-or-…", value: L.key });
-  const keyRow = el("label", "llm-row");
-  keyRow.append(el("span", "", "Key"), key);
-  const remember = el("input");
-  Object.assign(remember, { id: "llm-remember", type: "checkbox", checked: L.remember });
-  const rememberRow = el("label", "llm-row small");
-  rememberRow.append(remember, el("span", "", "Remember on this device (otherwise the key is forgotten when you close the page)"));
-  const cap = el("input");
-  Object.assign(cap, { id: "llm-cap", type: "number", min: "0.05", step: "0.05", value: String(L.cap) });
-  cap.inputMode = "decimal";
-  const capRow = el("label", "llm-row small");
-  capRow.append(el("span", "", "Stop LLM calls at $"), cap, el("span", "muted", "per game"));
-  box.append(keyRow, rememberRow, capRow, el("p", "small muted llm-note",
-    "Use a key with a spending limit (set one on openrouter.ai, under Keys). The key stays in this browser and is sent only "
-    + "to openrouter.ai; you pay OpenRouter for every call. In the benchmark a whole game cost about $0.04 per Claude Haiku seat, "
-    + "$0.50 per Sonnet seat and $1.40 per Opus seat. Daily challenges never have LLM seats."));
-  key.addEventListener("input", () => {
-    L.key = key.value.trim();
-    if (L.remember) store(LLM_KEY_STORE, L.key || null);
-    if (L.client) { if (L.key) L.client.setKey(L.key); else L.client.stopped = NO_KEY; }
-    if (($("setup") as HTMLDialogElement).open) renderSetupProblem();
+/** Load the LLM opponents' module (llm.js, built from llm.ts) and let it set up its part of the page. */
+async function loadLLM(): Promise<void> {
+  const mod = await import("./llm.js");
+  LL = mod.install({
+    game: () => S.game,
+    render,
+    renderTurnLine,
+    renderSetupProblem,
+    showStep,
+    snapshot: () => bareClone(S.game.state),
+    save,
+    schedule,
+    addInfo,
+    resume: () => { if (!S.timer) loop(); },
   });
-  remember.addEventListener("change", () => {
-    L.remember = remember.checked;
-    store(LLM_KEY_STORE, L.remember && L.key ? L.key : null);
-  });
-  cap.addEventListener("input", () => {
-    const v = Number(cap.value);
-    if (!(v > 0)) return;
-    L.cap = v;
-    store(LLM_CAP_STORE, String(v));
-    L.client?.setCap(v);
-  });
-
-  const slot = el("div");
-  slot.id = "llm-setup-slot";
-  $("free-options").after(slot);
-  slot.append(box);
-
-  const dlg = el("dialog", "composer llm-key");
-  dlg.id = "llm-key-dialog";
-  dlg.setAttribute("aria-labelledby", "llm-key-title");
-  const form = el("form");
-  form.method = "dialog";
-  const head = el("div", "composer-head");
-  const title = el("h2", "", "LLM opponents");
-  title.id = "llm-key-title";
-  head.append(title);
-  const dslot = el("div");
-  dslot.id = "llm-dialog-slot";
-  const foot = el("div", "composer-foot");
-  const ok = el("button", "btn primary", "Continue");
-  Object.assign(ok, { type: "submit", value: "ok", id: "llm-key-ok" });
-  foot.append(ok);
-  form.append(head, el("p", "small", "This game has LLM seats. They need your OpenRouter key; without one the heuristic bot plays for them."), dslot, foot);
-  dlg.append(form);
-  document.body.append(dlg);
-  dlg.addEventListener("close", () => { render(); if (!S.timer && !L.thinking) loop(); });
-
-  const msgRow = el("div", "cash-row");
-  msgRow.id = "composer-message-row";
-  msgRow.hidden = true;
-  const msg = el("input");
-  Object.assign(msg, { id: "composer-message", type: "text", maxLength: 500, placeholder: "optional: the model reads it with your offer" });
-  const lab = el("label", "", "Message");
-  lab.htmlFor = "composer-message";
-  msgRow.append(lab, msg);
-  $("composer-preview").before(msgRow);
+  useModelNames(LL.modelName);
 }
 
 init().catch((err) => {

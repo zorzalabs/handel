@@ -46,8 +46,10 @@ Links: `?daily=N` opens daily challenge N (one game a day for everyone, numbered
 `heuristic`, `heuristic_notrade`, `always_buy`, `random`; 2 to 6 players, the RL agent at tables of up to 4).
 
 LLM opponents are not shown on the page yet: they appear only with `?llm=1` (seat kind `llm:<OpenRouter
-model id>`, e.g. `llm:anthropic/claude-haiku-5.5`). Players use their own OpenRouter key, kept in memory
-unless they tick "remember on this device", sent only to openrouter.ai, with a spending limit per game.
+model id>`, e.g. `llm:anthropic/claude-haiku-5.5`). Their code (`src/play/llm.ts`, built into `llm.js`) is
+loaded only then, so the normal page does not download it. Players use their own OpenRouter key, kept only
+in the page's memory (never in localStorage or sessionStorage, which every site on the same github.io
+origin can read), sent only to openrouter.ai, with a spending limit per game.
 LLM decisions are saved with the game, so a reload replays them without new calls. A call that fails
 or times out lets the heuristic bot make that decision; daily challenges never have LLM seats.
 
