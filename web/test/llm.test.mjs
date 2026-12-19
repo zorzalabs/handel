@@ -1,11 +1,11 @@
 // The browser's LLM player (src/llm) in Node: the OpenRouter client (the key only in the Authorization
-// header, cost, retries, timeouts, a refused key, the spending cap) and the agent's fallbacks.
+// header, cost, retries, timeouts, a refused key, a management key, the spending cap) and the agent's fallbacks.
 //   node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as lib from "../dist/handel.mjs";
 
-const { OpenRouterClient, OPENROUTER_URL, LLMAgent, LLMError, LLMFatalError, ScriptedClient, HeuristicBot,
+const { OpenRouterClient, OPENROUTER_URL, KEY_INFO_URL, MANAGEMENT_KEY, LLMAgent, LLMError, LLMFatalError, ScriptedClient, HeuristicBot,
   legalActions, isForced, apply, newGame, Phase, redact, extractJson, resolveProperty, ReplyError, pyRepr } = lib;
 
 const KEY = "sk-or-v1-test-0123456789abcdef";
@@ -74,16 +74,52 @@ test("a call that takes too long fails after the timeout, without retrying", asy
   assert.equal(f.seen.length, 1);
 });
 
+const keyInfo = (data) => new Response(JSON.stringify({ data }), { status: 200 });
+const refused = (message) => new Response(JSON.stringify({ error: { message, code: 401 } }), { status: 401 });
+
 test("a refused key stops all later calls; a new key lets them go on", async () => {
-  const f = fakeFetch([new Response(JSON.stringify({ error: { message: "No auth credentials found", code: 401 } }), { status: 401 }), reply("ok")]);
+  const f = fakeFetch([refused("No auth credentials found"), new Response("{}", { status: 401 }), reply("ok")]);
   const c = new OpenRouterClient(KEY, { fetch: f, sleep: noSleep });
-  await assert.rejects(c.complete("m", []), (e) => e instanceof LLMFatalError && /refused the key/.test(e.message));
+  await assert.rejects(c.complete("m", []), (e) => e instanceof LLMFatalError && /refused the key \(HTTP 401: No auth credentials found\)/.test(e.message));
   await assert.rejects(c.complete("m", []), LLMFatalError);
-  assert.equal(f.seen.length, 1);
+  assert.equal(f.seen.length, 2); // the call, then OpenRouter's description of the key (is it a management key?)
   assert.ok(!c.stopped.includes(KEY));
   c.setKey("sk-or-v1-other");
   assert.equal((await c.complete("m", [])).text, "ok");
-  assert.equal(f.seen[1].init.headers.Authorization, "Bearer sk-or-v1-other");
+  assert.equal(f.seen[2].init.headers.Authorization, "Bearer sk-or-v1-other");
+});
+
+test("a management key gets a clear message, not OpenRouter's raw error", async () => {
+  // OpenRouter's documented answer to a chat call made with a management key
+  let f = fakeFetch([refused("User not found.")]);
+  let c = new OpenRouterClient(KEY, { fetch: f, sleep: noSleep });
+  await assert.rejects(c.complete("m", []), (e) => e instanceof LLMFatalError && e.message === MANAGEMENT_KEY);
+  assert.equal(c.stopped, MANAGEMENT_KEY);
+  assert.equal(MANAGEMENT_KEY, "This is a management key. Create a normal API key with a credit limit instead");
+  assert.equal(f.seen.length, 1);
+  // any other refusal: OpenRouter's description of the key says whether it is one
+  f = fakeFetch([refused("Invalid API key"), keyInfo({ label: "admin", is_management_key: true })]);
+  c = new OpenRouterClient(KEY, { fetch: f, sleep: noSleep });
+  await assert.rejects(c.complete("m", []), (e) => e.message === MANAGEMENT_KEY);
+  const { url, init } = f.seen[1];
+  assert.equal(url, KEY_INFO_URL);
+  assert.equal(new URL(url).hostname, "openrouter.ai");
+  assert.equal(init.method, "GET");
+  assert.equal(init.credentials, "omit");
+  assert.deepEqual(init.headers, { Authorization: `Bearer ${KEY}` });
+  assert.ok(!url.includes(KEY) && init.body === undefined);
+  // the older name of the field counts too; a normal key, or no answer, keeps OpenRouter's message
+  for (const [info, managed] of [[keyInfo({ is_provisioning_key: true }), true], [keyInfo({ is_management_key: false }), false],
+    [new Response("not json", { status: 200 }), false], [new Error("offline"), false]]) {
+    c = new OpenRouterClient(KEY, { fetch: fakeFetch([refused("Invalid API key"), info]), sleep: noSleep });
+    await assert.rejects(c.complete("m", []), LLMFatalError);
+    assert.equal(c.stopped, managed ? MANAGEMENT_KEY : "OpenRouter refused the key (HTTP 401: Invalid API key)");
+  }
+  // no credit (402) is never taken for a management key
+  f = fakeFetch([new Response(JSON.stringify({ error: { message: "Insufficient credits", code: 402 } }), { status: 402 })]);
+  c = new OpenRouterClient(KEY, { fetch: f, sleep: noSleep });
+  await assert.rejects(c.complete("m", []), (e) => /no credit left/.test(e.message));
+  assert.equal(f.seen.length, 1);
 });
 
 test("the spending cap stops calls before they are made", async () => {

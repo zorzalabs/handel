@@ -1,10 +1,15 @@
 // LLM clients: OpenRouter from the browser with the player's own key (a port of `OpenRouterClient` in
 // handel/llm/client.py, same request body), plus a scripted client for tests.
 //
-// The key is used in exactly one place: the Authorization header of requests to OPENROUTER_URL. It is
-// never written into a URL, a request body, an error message or the game's save.
+// The key is used in exactly one place: the Authorization header of requests to openrouter.ai (OPENROUTER_URL,
+// and KEY_INFO_URL when a key is refused). It is never written into a URL, a request body, an error message
+// or the game's save.
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+/** OpenRouter's description of the key in use: asked only when the key is refused, to tell a management key apart. */
+export const KEY_INFO_URL = "https://openrouter.ai/api/v1/key";
+/** Why calls stop when the player gave a management key (they cannot make chat calls). */
+export const MANAGEMENT_KEY = "This is a management key. Create a normal API key with a credit limit instead";
 const RETRYABLE_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 const FATAL_STATUS = new Set([401, 402, 403]);
 
@@ -50,14 +55,19 @@ export interface OpenRouterOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** The reason a call failed, in a few words, from an OpenRouter error body. */
-function errorText(status: number, body: string): string {
+/** The message of an OpenRouter error body. */
+function errorMessage(body: string): string {
   let msg = "";
   try {
     const d = JSON.parse(body);
     msg = typeof d?.error?.message === "string" ? d.error.message : typeof d?.error === "string" ? d.error : "";
   } catch { msg = body; }
-  msg = msg.replace(/\s+/g, " ").trim().slice(0, 200);
+  return msg.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+/** The reason a call failed, in a few words, from an OpenRouter error body. */
+function errorText(status: number, body: string): string {
+  const msg = errorMessage(body);
   return `HTTP ${status}` + (msg ? `: ${msg}` : "");
 }
 
@@ -144,7 +154,8 @@ export class OpenRouterClient implements LLMClient {
         if (FATAL_STATUS.has(resp.status)) {
           const what = resp.status === 401 ? "OpenRouter refused the key" : resp.status === 402 ? "the OpenRouter account or key has no credit left"
             : "OpenRouter refused the request";
-          this.stopped = `${what} (${errorText(resp.status, text)})`;
+          this.stopped = resp.status !== 402 && await this.isManagementKey(resp.status, text) ? MANAGEMENT_KEY
+            : `${what} (${errorText(resp.status, text)})`;
           throw new LLMFatalError(this.stopped);
         }
         if (resp.status !== 200) throw new LLMError(errorText(resp.status, text));
@@ -167,6 +178,29 @@ export class OpenRouterClient implements LLMClient {
       }
     }
     throw new LLMError(`gave up after ${this.maxRetries + 1} attempts; last error: ${lastErr}`);
+  }
+
+  /**
+   * After a refusal: is the key a management key? OpenRouter answers chat calls made with one with
+   * "401 User not found." (its documented response), and its key description says so.
+   */
+  private async isManagementKey(status: number, body: string): Promise<boolean> {
+    if (status === 401 && /^User not found\.?$/i.test(errorMessage(body))) return true;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10_000);
+    try {
+      const r = await this.fetch(KEY_INFO_URL, {
+        method: "GET", signal: ctrl.signal, credentials: "omit", referrerPolicy: "origin",
+        headers: { Authorization: `Bearer ${this.key}` },
+      });
+      if (!r.ok) return false;
+      const d = (await r.json() as { data?: Record<string, unknown> }).data ?? {};
+      return d.is_management_key === true || d.is_provisioning_key === true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Exponential backoff with jitter; a server's Retry-After wins when it is longer (at most 20 s). */
