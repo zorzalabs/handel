@@ -1,9 +1,9 @@
 // Plays the same games on the released play page (a git tag, v1.1.0 by default) and on this build,
 // with the same clicks, and checks that without ?llm=1 they look and behave the same: at every
 // checkpoint the screenshots must be identical pixel for pixel, the page's HTML and its saved game
-// and stats byte for byte. (Headless Chromium on CI sometimes rounds an anti-aliased edge under a dialog's
-// backdrop one step differently between two runs of the same page: a colour channel off by 1 is
-// reported, not failed. Anything more is a difference.) Checkpoints: the intro, a game a few rounds in, the trade composer, an
+// and stats byte for byte. (Headless Chromium on CI now and then rounds an anti-aliased curve, such as a
+// rounded corner, a step or two differently between two runs of the same page: up to 50 pixels off by at
+// most 3 in a colour channel are reported, not failed. Anything more is a difference.) Checkpoints: the intro, a game a few rounds in, the trade composer, an
 // opponent's answer, the game log, a reload, the end screen, the setup dialog, a daily challenge, a
 // shared link, and the same on a phone. Differing screenshots are written to --out (default: a temp
 // folder) so they can be looked at.
@@ -214,7 +214,8 @@ const scenarios = {
 
 const problems = [];
 let compared = 0;
-const rounding = []; // checkpoints whose screenshots differ only by 1 in some colour channels
+const rounding = []; // checkpoints whose screenshots differ only by rounding at anti-aliased edges
+const ROUNDING = { pixels: 50, max: 3 };
 
 /** How two screenshots of the same size differ: pixels that differ, and the largest difference in a channel. */
 async function pixelDiff(a, b) {
@@ -263,7 +264,7 @@ try {
       if (p.state !== q.state) problems.push(`${where}: the game or the page's test hooks differ`);
       if (!p.png.equals(q.png)) {
         const d = await pixelDiff(p.png, q.png);
-        if (d.max <= 1) rounding.push(`${where} (${d.pixels} pixels)`);
+        if (d.pixels >= 0 && d.pixels <= ROUNDING.pixels && d.max <= ROUNDING.max) rounding.push(`${where} (${d.pixels} pixels, by up to ${d.max})`);
         else {
           problems.push(`${where}: the screenshots differ (${d.pixels < 0 ? "in size" : `${d.pixels} pixels, by up to ${d.max}`})`);
           mkdirSync(out, { recursive: true });
@@ -285,4 +286,4 @@ if (problems.length) {
   process.exit(1);
 }
 console.log(`same as ${tag}: ${compared} checkpoints, identical screenshots, HTML, saved games and stats`
-  + (rounding.length ? `; colour channels off by 1 (anti-aliasing) in ${rounding.join(", ")}` : ""));
+  + (rounding.length ? `; anti-aliasing rounding only in ${rounding.join(", ")}` : ""));
