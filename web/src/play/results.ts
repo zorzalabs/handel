@@ -55,15 +55,15 @@ export function shareText(sum: GameSummary, seats: Seat[]): string {
 /** A seat in a link or in the setup dialog: its kind, or "llm:<model id>". */
 export const seatToken = (x: Seat): string => (x.kind === "llm" ? `llm:${x.model}` : x.kind);
 
-/** The link that opens exactly this game (with LLM seats it opens the page with ?llm=1). */
+/** The link that opens exactly this game (LLM seats as "llm:<model id>"). */
 export function shareLink(base: string, seed: number, seats: Seat[], daily: number | null): string {
   if (daily) return `${base}?daily=${daily}`;
   const llm = seats.some((x) => x.kind === "llm");
   const tokens = seats.map((x) => (x.kind === "human" ? "you" : llm ? encodeURIComponent(seatToken(x)).replaceAll("%2F", "/").replaceAll("%3A", ":") : x.kind));
-  return `${base}?seed=${seed}&seats=${tokens.join(",")}` + (llm ? "&llm=1" : "");
+  return `${base}?seed=${seed}&seats=${tokens.join(",")}`;
 }
 
-/** An LLM seat's model by name ("Claude Haiku 5.5"): the LLM code, loaded only with ?llm=1, sets the names. */
+/** An LLM seat's model by name ("Claude Haiku 5.5"): the LLM code (llm.js), once loaded, sets the names. */
 let modelName = (id: string): string => id.split("/").pop() || id;
 export function useModelNames(f: (id: string) => string): void { modelName = f; }
 const llmLabel = (x: Seat): string => modelName(x.model ?? "");

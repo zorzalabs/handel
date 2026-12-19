@@ -26,6 +26,17 @@ entirely in your browser: no account, no API key, nothing to install, and it wor
 
 [![The play page: a bot explains why it turned down a trade, next to a live win-probability chart.](docs/play-preview.png)](https://zorzalabs.github.io/handel/play/)
 
+## [▶ Play against Claude](https://zorzalabs.github.io/handel/play/)
+
+In the same page, choose **New game → Free play** and put Claude Haiku, Sonnet or Opus (or any other
+OpenRouter model) in a seat. Claude haggles with you in its own words, makes you offers, and the game
+log shows its reasoning for every deal.
+
+It needs your own [OpenRouter](https://openrouter.ai) API key; create one with a credit limit. The key
+stays in the page's memory only (you enter it again after a reload) and is sent only to openrouter.ai.
+The page stops calling at a limit you set per game. In the benchmark, a whole game cost about $0.04 per
+Haiku seat, $0.50 per Sonnet seat and $1.40 per Opus seat. Daily challenges never have LLM seats.
+
 **Or run games yourself, free and offline** (needs [uv](https://docs.astral.sh/uv/)):
 
 ```bash

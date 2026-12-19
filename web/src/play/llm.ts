@@ -1,8 +1,8 @@
 // LLM opponents on the play page: Claude, or any OpenRouter model, in a seat, with the player's own key.
 //
-// This module is built into its own file (llm.js) and loaded by the page only when it is opened with
-// ?llm=1, or when the saved game has LLM seats; the page without it is exactly the page without LLM
-// opponents. It creates every LLM element itself and reaches the page through `PageHost`;
+// This module is built into its own file (llm.js), loaded by the page the first time its setup dialog
+// opens, or at once for a saved game or a link with LLM seats; until then the page is exactly the page
+// without LLM opponents. It creates every LLM element itself and reaches the page through `PageHost`;
 // it imports no page module for its state (llm.js has its own copies of what it imports).
 //
 // The key is kept only in memory, in this module: never in localStorage or sessionStorage (every site
@@ -15,7 +15,7 @@ import { botSeed } from "../engine/runner.js";
 import type { GameEvent, GameState } from "../engine/state.js";
 import { makeBot } from "../bots/index.js";
 import { LLMAgent } from "../llm/agent.js";
-import { OpenRouterClient } from "../llm/client.js";
+import { MANAGEMENT_KEY, OpenRouterClient } from "../llm/client.js";
 import { LLM_MODELS, LLM_PARAMS, PRICING, cacheSystemFor, modelName, validModelId } from "../llm/models.js";
 import { redact } from "../llm/redact.js";
 import type { GameOptions, LLMRecord, PlayGame, Reason, Seat, Step } from "./game.js";
@@ -87,6 +87,7 @@ export function install(host: PageHost) {
 
   function openKeyDialog(): void {
     const dlg = $("llm-key-dialog") as HTMLDialogElement;
+    box.hidden = false; // the setup dialog may have hidden it
     $("llm-dialog-slot").append($("llm-fields"));
     ($("llm-key") as HTMLInputElement).value = L.key;
     if (!dlg.open) dlg.showModal();
@@ -116,13 +117,16 @@ export function install(host: PageHost) {
   cap.inputMode = "decimal";
   const capRow = el("label", "llm-row small");
   capRow.append(el("span", "", "Stop LLM calls at $"), cap, el("span", "muted", "per game"));
-  box.append(keyRow, capRow, el("p", "small muted llm-note",
+  const keyProblem = el("p", "small warn llm-key-problem");
+  keyProblem.id = "llm-key-problem";
+  box.append(keyRow, keyProblem, capRow, el("p", "small muted llm-note",
     "Use a key with a spending limit (set one on openrouter.ai, under Keys). The key is kept only while this page is open, "
     + "never saved: you enter it again after a reload. It is sent only to openrouter.ai; you pay OpenRouter for every call. "
     + "In the benchmark a whole game cost about $0.04 per Claude Haiku seat, $0.50 per Sonnet seat and $1.40 per Opus seat. "
     + "Daily challenges never have LLM seats."));
   key.addEventListener("input", () => {
     L.key = key.value.trim();
+    keyProblem.textContent = "";
     if (L.client) { if (L.key) L.client.setKey(L.key); else L.client.stopped = NO_KEY; }
     if (($("setup") as HTMLDialogElement).open) host.renderSetupProblem();
   });
@@ -133,10 +137,14 @@ export function install(host: PageHost) {
     try { localStorage.setItem(CAP_STORE, String(v)); } catch { /* blocked */ }
     L.client?.setCap(v);
   });
+  // In the setup dialog (free play only): one line about the key, and the key fields once an LLM seat is picked.
   const slot = el("div");
   slot.id = "llm-setup-slot";
+  const hint = el("p", "small muted llm-hint",
+    "LLM opponents such as Claude need your own OpenRouter API key (with a credit limit); you pay OpenRouter for their calls.");
+  hint.id = "llm-hint";
   $("free-options").after(slot);
-  slot.append(box);
+  slot.append(hint, box);
 
   // The dialog that asks for the key when a game with LLM seats has none (a restored game, a link).
   const dlg = el("dialog", "composer llm-key");
@@ -286,7 +294,9 @@ export function install(host: PageHost) {
         button("Key and limit…", "small ghost", openKeyDialog));
       bar.replaceChildren(row);
       const stopped = L.client?.stopped;
-      if (stopped) bar.append(el("div", "warn small", `LLM calls stopped: ${stopped}. The heuristic bot plays the LLM seats until you enter a key or raise the limit.`));
+      if (stopped === MANAGEMENT_KEY) bar.append(el("div", "warn small", `${MANAGEMENT_KEY}. Until you enter one, the heuristic bot plays the LLM seats.`));
+      else if (stopped) bar.append(el("div", "warn small", `LLM calls stopped: ${stopped}. The heuristic bot plays the LLM seats until you enter a key or raise the limit.`));
+      keyProblem.textContent = stopped === MANAGEMENT_KEY ? `${MANAGEMENT_KEY}.` : "";
     },
 
     /** For the tests: window.__play.llm. */
@@ -302,6 +312,11 @@ export function install(host: PageHost) {
 
     // the setup dialog
     setupOpened(): void { slot.append(box); },
+    /** Free play shows the key line, and the key fields when the table has an LLM seat; a daily challenge shows neither. */
+    showSetup(free: boolean, kinds: readonly string[]): void {
+      hint.hidden = !free;
+      box.hidden = !free || !kinds.some((k) => k.startsWith("llm:"));
+    },
     /** Add the LLM choices to a seat's list; the model id field when it is another OpenRouter model. */
     seatChoices(sel: HTMLSelectElement, k: string, i: number, onId: (kind: string) => void): HTMLInputElement | null {
       const custom = k.startsWith("llm:") && !LLM_MODELS.some((m) => k === `llm:${m.id}`);

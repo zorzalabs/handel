@@ -1,14 +1,17 @@
 // Plays the same games on the released play page (a git tag, v1.1.0 by default) and on this build,
-// with the same clicks, and checks that without ?llm=1 they look and behave the same: at every
+// with the same clicks, and checks that they look and behave the same: at every
 // checkpoint the screenshots must be identical pixel for pixel, the page's HTML and its saved game
 // and stats byte for byte. (Headless Chromium on CI now and then rounds an anti-aliased curve, such as a
 // rounded corner, a step or two differently between two runs of the same page: up to 50 pixels off by at
 // most 3 in a colour channel are reported, not failed. Anything more is a difference.) Checkpoints: the intro, a game a few rounds in, the trade composer, an
 // opponent's answer, the game log, a reload, the end screen, the setup dialog, a daily challenge, a
 // shared link, and the same on a phone. Differing screenshots are written to --out (default: a temp
-// folder) so they can be looked at.
+// folder) so they can be looked at. A checkpoint changed on purpose since that release is named with
+// --expect "<scenario> / <checkpoint>" (as the failures name it): its HTML, test hooks and screenshot may
+// differ, and are listed and written to --out; its saved game and stats must still be the same.
 //
 //   node test/same-as-release.mjs [--tag v1.1.0] [--release <built dist/play of the release>] [--out <dir>]
+//                                 [--expect "desktop / setup dialog"]...
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -19,6 +22,8 @@ import { chromium, devices } from "playwright";
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+/** Checkpoints changed on purpose since the release. */
+const expected = new Set(args.flatMap((a, i) => (args[i - 1] === "--expect" ? [a] : [])));
 const tag = opt("--tag") ?? "v1.1.0";
 const web = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repo = resolve(web, "..");
@@ -215,6 +220,7 @@ const scenarios = {
 const problems = [];
 let compared = 0;
 const rounding = []; // checkpoints whose screenshots differ only by rounding at anti-aliased edges
+const changed = []; // checkpoints named with --expect, and what differs in them
 const ROUNDING = { pixels: 50, max: 3 };
 
 /** How two screenshots of the same size differ: pixels that differ, and the largest difference in a channel. */
@@ -255,12 +261,22 @@ try {
       const q = after.points[i];
       const where = `${name} / ${p.name}`;
       compared++;
+      const file = (ext) => { mkdirSync(out, { recursive: true }); return join(out, `${where.replace(/\W+/g, "-")}.${ext}`); };
+      if (p.storage !== q.storage) problems.push(`${where}: the saved game or stats differ`);
+      if (expected.has(where)) {
+        expected.delete(where);
+        const what = [p.html !== q.html && "HTML", p.state !== q.state && "test hooks", !p.png.equals(q.png) && "screenshot"].filter(Boolean);
+        changed.push(`${where} (${what.join(", ") || "nothing"})`);
+        if (p.html !== q.html) { writeFileSync(file("before.html"), p.html); writeFileSync(file("now.html"), q.html); }
+        if (!p.png.equals(q.png)) { writeFileSync(file("before.png"), p.png); writeFileSync(file("now.png"), q.png); }
+        continue;
+      }
       if (p.html !== q.html) {
         problems.push(`${where}: the page's HTML differs`);
+        mkdirSync(out, { recursive: true });
         writeFileSync(join(out, `${where.replace(/\W+/g, "-")}.before.html`), p.html);
         writeFileSync(join(out, `${where.replace(/\W+/g, "-")}.now.html`), q.html);
       }
-      if (p.storage !== q.storage) problems.push(`${where}: the saved game or stats differ`);
       if (p.state !== q.state) problems.push(`${where}: the game or the page's test hooks differ`);
       if (!p.png.equals(q.png)) {
         const d = await pixelDiff(p.png, q.png);
@@ -274,6 +290,7 @@ try {
       }
     }
   }
+  for (const where of expected) problems.push(`--expect ${where}: no such checkpoint`);
 } catch (e) {
   problems.push(`test crashed: ${e.stack ?? e}`);
 } finally {
@@ -285,5 +302,6 @@ if (problems.length) {
   console.error(`same-as-release test FAILED against ${tag} (${problems.length}); files in ${out}:\n- ` + problems.join("\n- "));
   process.exit(1);
 }
-console.log(`same as ${tag}: ${compared} checkpoints, identical screenshots, HTML, saved games and stats`
-  + (rounding.length ? `; anti-aliasing rounding only in ${rounding.join(", ")}` : ""));
+console.log(`same as ${tag}: ${compared - changed.length} of ${compared} checkpoints with identical screenshots, HTML, saved games and stats`
+  + (rounding.length ? `; anti-aliasing rounding only in ${rounding.join(", ")}` : "")
+  + (changed.length ? `; changed on purpose (--expect): ${changed.join(", ")}, files in ${out}` : ""));

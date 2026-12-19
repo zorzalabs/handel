@@ -72,10 +72,11 @@ jobs:
         run: npm run test:play
       - name: Play page with LLM opponents (Chromium, OpenRouter mocked, the key checked in every request)
         run: npm run test:llm
-      - name: Play page the same as v1.1.0 without ?llm=1 (screenshots, HTML, saved games)
+      - name: Play page the same as v1.1.0 but for the LLM seats in the setup dialog (screenshots, HTML, saved games)
         run: |
           git fetch --no-tags --depth=1 origin refs/tags/v1.1.0:refs/tags/v1.1.0
-          npm run test:same -- --tag v1.1.0 --out "$RUNNER_TEMP/same-as-release"
+          npm run test:same -- --tag v1.1.0 --out "$RUNNER_TEMP/same-as-release" \
+            --expect "desktop / setup dialog" --expect "desktop / free game"
       - name: Keep the differing screenshots
         if: failure()
         uses: actions/upload-artifact@v7

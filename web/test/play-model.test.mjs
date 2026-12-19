@@ -171,6 +171,8 @@ test("the end of a game: standings, share text and link, stats", () => {
   assert.equal(shareLink("https://x.test/play/", 7, SEATS, 3), "https://x.test/play/?daily=3");
   assert.equal(shareLink("https://x.test/play/", 7, SEATS, null), "https://x.test/play/?seed=7&seats=you,rl,heuristic,heuristic");
   assert.equal(tableKey(SEATS), "RL agent + 2 × heuristic");
+  const withLLM = [SEATS[0], { kind: "llm", name: "Claude Haiku 5.5", model: "anthropic/claude-haiku-5.5" }, SEATS[2]];
+  assert.equal(shareLink("https://x.test/play/", 7, withLLM, null), "https://x.test/play/?seed=7&seats=you,llm:anthropic/claude-haiku-5.5,heuristic");
   let st = record(emptyStats(), SEATS, won);
   st = record(st, SEATS, { ...won, won: false, rounds: 70 });
   assert.deepEqual(st.tables[tableKey(SEATS)], { games: 2, wins: 1, losses: 1, bestRounds: 58 });

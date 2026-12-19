@@ -4,8 +4,9 @@
 // its turn, plays the game to the end (end screen, share text, stats), then starts a free game from the
 // setup dialog and opens a daily challenge and a shared game by their links. Then it plays a whole
 // game again on a phone-sized touch screen. Fails on console or page errors and on anything missing
-// from the page. Without ?llm=1 nothing of the hidden LLM opponents may show, their code (llm.js) may
-// not be loaded, and the page may not request anything from another host.
+// from the page. The LLM opponents' code (llm.js) is loaded only when the setup dialog opens (or for a
+// link with an LLM seat): until then nothing of them shows. The setup dialog offers them in free play
+// only, with a line about the OpenRouter key. Without LLM seats the page requests nothing from another host.
 //
 //   node test/play-page.mjs [--screenshots <dir>] [--seed N]
 import { createServer } from "node:http";
@@ -48,7 +49,7 @@ const watch = (p) => p.on("request", (r) => {
   if (new URL(r.url()).pathname.endsWith("/llm.js")) llmScripts++;
 });
 watch(page);
-/** The hidden LLM opponents (?llm=1) must leave no trace on the normal page. */
+/** Before the setup dialog opens (and in games without them), the LLM opponents leave no trace. */
 const LLM_PARTS = "#llm-bar, #llm-fields, #llm-key-dialog, #llm-setup-slot, #composer-message-row, .llm-cost, .ev-talk, .note.llm, .model-id";
 async function noLLM(p, where) {
   const found = await p.evaluate((sel) => ({
@@ -365,7 +366,20 @@ try {
   // New game: free play at a table of three, from the setup dialog.
   await page.click("#btn-new");
   await page.check('input[name="mode"][value="free"]');
-  await noLLM(page, "setup dialog");
+  check(llmScripts === 1, `opening the setup dialog loaded llm.js ${llmScripts} times, not once`);
+  const setup = await page.evaluate(() => ({
+    options: [...document.querySelectorAll("#seat-list select")[0].options].map((o) => o.textContent),
+    hint: document.getElementById("llm-hint")?.checkVisibility() ? document.getElementById("llm-hint").textContent : "",
+    fields: !!document.getElementById("llm-fields")?.checkVisibility(),
+  }));
+  check(["Claude Haiku 5.5 (LLM, your key)", "Claude Sonnet 5.5 (LLM, your key)", "Claude Opus 5.5 (LLM, your key)", "Other OpenRouter model…"]
+    .every((o) => setup.options.includes(o)), `the setup dialog does not offer the LLM seats: ${setup.options.join(" | ")}`);
+  check(/need your own OpenRouter API key/.test(setup.hint), "free play has no line about the OpenRouter key");
+  check(!setup.fields, "the key fields show although no seat is an LLM");
+  await shot("6-setup-with-llm-seats.png");
+  await page.check('input[name="mode"][value="daily"]');
+  check(!(await page.locator("#llm-hint").isVisible()) && !(await page.locator("#llm-fields").isVisible()), "the daily challenge shows the LLM key line");
+  await page.check('input[name="mode"][value="free"]');
   check((await page.locator("#stats-body").textContent()).includes("RL agent + 2 × heuristic"), "the stats are not in the setup dialog");
   await page.locator("#seat-list li", { hasText: "Heuristic" }).last().getByRole("button", { name: "Remove" }).click();
   await page.locator("#seat-list select").nth(0).selectOption("heuristic_notrade");
@@ -376,7 +390,9 @@ try {
   await page.waitForFunction(() => window.__play.game.seed === 42, null, { timeout: 10_000 });
   check(await page.locator("#players .player").count() === 3, "the free game does not have three players");
   check(/Free play · game 42/.test(await page.textContent("#meta-line")), "the header does not show the free game");
-  await noLLM(page, "free game");
+  const noTrace = await page.evaluate(() => ({ bar: !!document.getElementById("llm-bar"), notes: document.querySelectorAll(".note.llm, .llm-cost").length,
+    message: !!document.getElementById("composer-message-row")?.checkVisibility(), dialog: !!document.getElementById("llm-key-dialog")?.open }));
+  check(!noTrace.bar && !noTrace.notes && !noTrace.message && !noTrace.dialog, `a game without LLM seats shows LLM parts: ${JSON.stringify(noTrace)}`);
 
   // Links: a daily challenge, and a shared game with its own table.
   const fresh = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -393,19 +409,21 @@ try {
   await fresh2.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   const linked = await fresh2.evaluate(() => ({ seed: window.__play.game.seed, human: window.__play.game.human, n: window.__play.game.seats.length }));
   check(linked.seed === 5 && linked.human === 1 && linked.n === 3, `the shared link opened ${JSON.stringify(linked)}`);
-  // A link to an LLM game opens the normal page's default table when ?llm=1 is missing.
+  await noLLM(fresh, "daily challenge by link");
+  await noLLM(fresh2, "shared link");
+  // A link to an LLM game opens it and asks for the player's key; nothing is sent anywhere without one.
   const fresh3 = await browser.newPage();
   watch(fresh3);
   await fresh3.goto(`${origin}/?seed=6&seats=you,llm:anthropic/claude-haiku-5.5,heuristic`);
   await fresh3.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   const kinds = await fresh3.evaluate(() => window.__play.game.seats.map((x) => x.kind).join());
-  check(!kinds.includes("llm"), `a link with an LLM seat opened ${kinds} without ?llm=1`);
-  await noLLM(fresh3, "LLM link without ?llm=1");
+  check(kinds === "human,llm,heuristic", `a link with an LLM seat opened ${kinds}`);
+  check(await fresh3.locator("#llm-key-dialog").evaluate((d) => d.open), "a link with an LLM seat does not ask for the key");
 
   await counterGame();
   await phoneGame();
   check(external.length === 0, `requests to other hosts: ${[...new Set(external)].join(", ")}`);
-  check(llmScripts === 0, "the normal page loaded the LLM code (llm.js)");
+  check(llmScripts === 3, `llm.js was loaded ${llmScripts} times, not 3 (the setup dialog on desktop and on the phone, the LLM link)`);
 } catch (e) {
   problems.push(`test crashed: ${e.stack ?? e}`);
 } finally {

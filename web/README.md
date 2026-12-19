@@ -34,7 +34,7 @@ npm test                                     # the game model in Node
 npm run test:play                            # whole games through the page in headless Chromium,
                                              # at desktop size and on a phone-sized touch screen
 npm run test:llm                             # LLM opponents against a mocked OpenRouter
-npm run test:same                            # without ?llm=1 the page must match v1.1.0: screenshots,
+npm run test:same                            # the page must match the last release (--tag): screenshots,
                                              # HTML, saved games and stats at 14 points of play
 ```
 
@@ -45,11 +45,13 @@ Links: `?daily=N` opens daily challenge N (one game a day for everyone, numbered
 `?seed=N&seats=you,rl,heuristic,heuristic` opens a given game at a given table (seat kinds: `you`, `rl`,
 `heuristic`, `heuristic_notrade`, `always_buy`, `random`; 2 to 6 players, the RL agent at tables of up to 4).
 
-LLM opponents are not shown on the page yet: they appear only with `?llm=1` (seat kind `llm:<OpenRouter
-model id>`, e.g. `llm:anthropic/claude-haiku-5.5`). Their code (`src/play/llm.ts`, built into `llm.js`) is
-loaded only then, so the normal page does not download it. Players use their own OpenRouter key, kept only
-in the page's memory (never in localStorage or sessionStorage, which every site on the same github.io
-origin can read), sent only to openrouter.ai, with a spending limit per game.
+LLM opponents are offered in the setup dialog's free play (seat kind `llm:<OpenRouter model id>` in links,
+e.g. `llm:anthropic/claude-haiku-5.5`). Their code (`src/play/llm.ts`, built into `llm.js`) is loaded the
+first time the setup dialog opens, or at once for a saved game or a link with LLM seats, so a visitor who
+only plays the default game does not download it. Players use their own OpenRouter key, kept only in the
+page's memory (never in localStorage or sessionStorage, which every site on the same github.io origin can
+read), sent only to openrouter.ai, with a spending limit per game. A management key (which cannot make
+chat calls) is named as such, with a request for a normal API key.
 LLM decisions are saved with the game, so a reload replays them without new calls. A call that fails
 or times out lets the heuristic bot make that decision; daily challenges never have LLM seats.
 

@@ -2,9 +2,10 @@
 // The game model is game.ts; this file draws it and takes the human's moves. Opponents' turns play
 // out at the chosen speed; win probabilities come from a Web Worker (winprob.worker.ts).
 //
-// LLM opponents (Claude or any OpenRouter model, with the player's own key) exist only on the page
-// opened with ?llm=1: their code (llm.ts, built into llm.js) is loaded only then, creates everything
-// for them, and the page otherwise looks and behaves as without them. `LL` is that module, or null.
+// LLM opponents (Claude or any OpenRouter model, with the player's own key): their code (llm.ts, built
+// into llm.js) is loaded the first time the setup dialog opens, or at once for a saved game or a link
+// with LLM seats (or ?llm=1, as links had it before). It creates everything for them. `LL` is that
+// module, or null while it is not loaded.
 import { tradeOffer, type Action, type TradeOffer } from "../engine/actions.js";
 import { BOARD, GROUP_MEMBERS, GROUPS, PROPERTY_POSITIONS, unmortgageCost } from "../engine/board.js";
 import { netWorth } from "../engine/rules.js";
@@ -126,13 +127,14 @@ async function init(): Promise<void> {
   S.stats = parseStats(localStorage.getItem(STATS_KEY));
   try { localStorage.removeItem(OLD_KEY_STORE); } catch { /* storage blocked */ }
   const saved = readSave();
-  if (new URLSearchParams(location.search).get("llm") === "1" || saved?.seats?.some?.((x) => x.kind === "llm")) await loadLLM();
+  const q = new URLSearchParams(location.search);
+  if (q.get("llm") === "1" || (q.get("seats") ?? "").includes("llm:") || saved?.seats?.some?.((x) => x.kind === "llm")) await loadLLM();
   bindControls();
   const res = await fetch("models/handel_rl_final.bin");
   if (!res.ok) throw new Error(`could not load the RL agent's weights (HTTP ${res.status})`);
   S.policy = Policy.fromBytes(await res.arrayBuffer());
   const linked = linkedGame();
-  if (location.search) history.replaceState(null, "", location.pathname + (LL ? "?llm=1" : ""));
+  if (location.search) history.replaceState(null, "", location.pathname);
   const sameGame = (d: SaveData | null, l: Wanted) => !!d && d.seed === l.seed && (d.daily ?? null) === l.daily
     && JSON.stringify(d.seats) === JSON.stringify(l.seats);
   const inProgress = !!saved && saved.moves.length > 0 && !saved.recorded;
@@ -947,7 +949,7 @@ function renderChart(): void {
 
 // --- controls -----------------------------------------------------------------------------------
 
-function newGameClicked(): void { openSetup(); }
+function newGameClicked(): void { void openSetup(); }
 
 /** Start a game chosen in the setup dialog or on the end screen (asks first if a game is in progress). */
 function begin(seed: number, seats: Seat[], daily: number | null): void {
@@ -971,7 +973,8 @@ function seatProblem(kinds: readonly string[]): string {
   return LL?.setupProblem(kinds) ?? "";
 }
 
-function openSetup(): void {
+async function openSetup(): Promise<void> {
+  if (!LL) await loadLLM().catch((err) => console.warn("LLM opponents unavailable:", err)); // the dialog offers them
   const today = dailyNumber();
   const played = S.stats.daily[today];
   const current = S.daily === today && !S.game.over;
@@ -1033,6 +1036,7 @@ function renderSetupProblem(): void {
   const free = (document.querySelector<HTMLInputElement>('input[name="mode"]:checked')?.value ?? "daily") === "free";
   const kinds = S.setupKinds;
   const seed = Number(($("seed-input") as HTMLInputElement).value);
+  LL?.showSetup(free, kinds); // the key line and fields: free play only
   const noKey = LL?.missingKey(kinds) ?? "";
   const problem = free ? seatProblem(kinds) || (Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff ? "" : "The seed is a whole number from 0.") || noKey : "";
   $("setup-problem").textContent = problem;
@@ -1161,7 +1165,7 @@ function bindControls(): void {
   ($("end") as HTMLDialogElement).addEventListener("close", () => {
     const v = ($("end") as HTMLDialogElement).returnValue;
     if (v === "again") begin(randomSeed(), S.game.seats, null);
-    else if (v === "new") openSetup();
+    else if (v === "new") void openSetup();
   });
   const theme = localStorage.getItem(THEME_KEY);
   if (theme) document.documentElement.dataset.theme = theme;
@@ -1194,11 +1198,13 @@ function bindControls(): void {
   });
 }
 
-// --- LLM opponents (only with ?llm=1) ----------------------------------------------------------------
+// --- LLM opponents ------------------------------------------------------------------------------------
 
 /** Load the LLM opponents' module (llm.js, built from llm.ts) and let it set up its part of the page. */
 async function loadLLM(): Promise<void> {
+  if (LL) return;
   const mod = await import("./llm.js");
+  if (LL) return; // loaded meanwhile
   LL = mod.install({
     game: () => S.game,
     render,

@@ -1,12 +1,13 @@
-// The play page's LLM opponents (only on the page opened with ?llm=1), in headless Chromium, with OpenRouter
+// The play page's LLM opponents, in headless Chromium, with OpenRouter
 // mocked: no request leaves this machine and no real key is used. A person seats "Claude Haiku 5.5" next to
 // the RL agent and a heuristic bot, enters a (fake) key, plays, haggles with the model (a counteroffer with
 // a message, accepted), answers the model's own offer, and sees its reasoning and messages in the log. Calls
 // that fail let the heuristic bot decide and the log says so; a refused key stops the calls until a new key
-// is entered; the running cost is shown. The key must never appear in any request except in the
+// is entered, and a management key is named as such; the running cost is shown. The key must never appear in any request except in the
 // Authorization header of requests to openrouter.ai, never in a URL, never in localStorage or
 // sessionStorage (a key an earlier version stored is removed), and never in the saved game. The LLM code
-// (llm.js) is loaded only with ?llm=1. Daily challenges stay LLM-free.
+// (llm.js) is loaded only when the setup dialog opens (or for a game with LLM seats). Daily challenges stay
+// LLM-free.
 //
 //   node test/play-llm.mjs [--screenshots <dir>]
 import { createServer } from "node:http";
@@ -21,6 +22,7 @@ const root = resolve(fileURLToPath(new URL("../dist/play", import.meta.url)));
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".bin": "application/octet-stream" };
 const KEY = "sk-or-v1-handel-test-0000-not-a-real-key-7f3a";
 const KEY2 = "sk-or-v1-handel-test-1111-second-fake-key-9c2e";
+const MGMT_KEY = "sk-or-v1-handel-test-3333-fake-management-key-0a6f"; // the mock treats it as a management key
 const SEED = 4242;
 
 const server = createServer((req, res) => {
@@ -40,7 +42,7 @@ if (shots) mkdirSync(shots, { recursive: true });
 // --- the mocked OpenRouter ------------------------------------------------------------------------------
 // It answers like a careful player would, from the prompt alone, in the reply format the prompt asks for.
 const mock = {
-  calls: 0, bodies: [], failNext: 0, refuseNext: 0,
+  calls: 0, keyInfos: 0, bodies: [], failNext: 0, refuseNext: 0,
   counter: null, // { give: name, cash } : counter the human's next offer with these terms
   proposeToHuman: false, // propose a trade to P0 at the next turn where one may be proposed
 };
@@ -79,16 +81,21 @@ const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: "light" });
 const requests = [];
 context.on("request", (r) => requests.push(r));
+const CORS = { "access-control-allow-origin": "*" };
 await context.route(/^https:\/\/openrouter\.ai\//, async (route) => {
   const req = route.request();
-  mock.calls++;
-  if (mock.failNext > 0) { mock.failNext--; await route.abort("failed"); return; }
-  if (mock.refuseNext > 0) {
-    mock.refuseNext--;
-    await route.fulfill({ status: 401, contentType: "application/json", headers: { "access-control-allow-origin": "*" },
-      body: JSON.stringify({ error: { message: "User not found.", code: 401 } }) });
+  const auth = (await req.allHeaders()).authorization ?? "";
+  if (new URL(req.url()).pathname === "/api/v1/key") { // OpenRouter's description of the key
+    mock.keyInfos++;
+    await route.fulfill({ status: 200, contentType: "application/json", headers: CORS,
+      body: JSON.stringify({ data: { label: "test", limit: 5, is_free_tier: false, is_management_key: auth.includes(MGMT_KEY) } }) });
     return;
   }
+  mock.calls++;
+  if (mock.failNext > 0) { mock.failNext--; await route.abort("failed"); return; }
+  const refuse = (message) => route.fulfill({ status: 401, contentType: "application/json", headers: CORS, body: JSON.stringify({ error: { message, code: 401 } }) });
+  if (auth.includes(MGMT_KEY)) { await refuse("User not found."); return; } // what OpenRouter answers a management key
+  if (mock.refuseNext > 0) { mock.refuseNext--; await refuse("Invalid API key"); return; }
   const body = JSON.parse(req.postData());
   mock.bodies.push(body);
   const content = JSON.stringify(mockReply(body));
@@ -138,22 +145,26 @@ try {
   // A key that an earlier version stored ("remember on this device") is removed when the page loads.
   await page.goto(`${origin}/play.css`);
   await page.evaluate((k) => localStorage.setItem("handel-play/openrouter-key", k), OLD_KEY);
-  await page.goto(`${origin}/?llm=1`);
+  await page.goto(`${origin}/`);
   await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   await page.click("#intro-ok");
-  check(page.url().endsWith("/?llm=1"), `the address lost ?llm=1: ${page.url()}`);
-  check((await play()).llm !== null, "?llm=1 did not turn on LLM mode");
-  check(llmScripts() === 1, "?llm=1 did not load llm.js once");
   check((await keyStored()).length === 0, "the key an earlier version stored is still there");
+  check(llmScripts() === 0 && (await play()).llm === null, "the LLM code was loaded before the setup dialog opened");
 
-  // Setup: free play, Claude Haiku in seat P1, the key typed in (kept in memory only).
+  // Setup: the LLM seats are offered in free play (not in the daily challenge), with a line about the key.
   await page.click("#btn-new");
+  await page.waitForSelector("#setup[open]");
+  check(llmScripts() === 1, "opening the setup dialog did not load llm.js once");
+  await page.check('input[name="mode"][value="daily"]');
+  check(!(await page.locator("#llm-hint").isVisible()) && !(await page.locator("#llm-fields").isVisible()), "the daily challenge shows the LLM key line or fields");
   await page.check('input[name="mode"][value="free"]');
-  check(await page.locator("#llm-fields").isVisible(), "the setup dialog has no key field with ?llm=1");
+  check(/own OpenRouter API key/.test(await page.locator("#llm-hint").textContent()) && await page.locator("#llm-hint").isVisible(), "free play has no line about the OpenRouter key");
+  check(!(await page.locator("#llm-fields").isVisible()), "the key fields show without an LLM seat");
   const options = await page.locator("#seat-list select").first().locator("option").allTextContents();
   check(["Claude Haiku 5.5", "Claude Sonnet 5.5", "Claude Opus 5.5", "Other OpenRouter model"].every((m) => options.some((o) => o.startsWith(m))),
     `the seat choices lack the Claude models: ${options.join(" | ")}`);
   await page.locator("#seat-list select").nth(0).selectOption("llm:anthropic/claude-haiku-5.5");
+  check(await page.locator("#llm-fields").isVisible(), "no key field once an LLM seat is picked");
   check(/OpenRouter key/.test(await page.textContent("#setup-problem")) && await page.locator("#setup-start").isDisabled(),
     "an LLM seat can be started without a key");
   check(/spending limit/.test(await page.textContent("#llm-fields")) && /only\s+to openrouter\.ai/.test(await page.textContent("#llm-fields")),
@@ -241,15 +252,28 @@ try {
   check(/call failed \(gave up after 3 attempts; last error: network error.*\): the heuristic bot made this decision/.test(await page.textContent("#panel-log")),
     "a failed call is not reported in the log");
 
-  // A refused key: calls stop (once in the log, a warning in the bar) until a new key is entered.
+  // A refused key: calls stop (once in the log, a warning in the bar, OpenRouter's message) until a new key is entered.
   mock.refuseNext = 1;
-  st = await autoplay(async () => /LLM calls stopped: OpenRouter refused the key/.test(await page.textContent("#llm-bar")));
-  const callsWhenStopped = mock.calls;
+  st = await autoplay(async () => /LLM calls stopped: OpenRouter refused the key \(HTTP 401: Invalid API key\)/.test(await page.textContent("#llm-bar")));
+  let callsWhenStopped = mock.calls;
   st = await autoplay(async (x) => x.round >= st.round + 2);
   check(mock.calls === callsWhenStopped, "calls went on after the key was refused");
   check((await page.textContent("#panel-log")).split("OpenRouter refused the key").length - 1 === 1, "the refused key is reported more than once in the log");
+  check(mock.keyInfos === 1, `OpenRouter was asked about the refused key ${mock.keyInfos} times, not once`);
+
+  // A management key: named as such, in the bar and next to the key field, instead of OpenRouter's "User not found."
   await page.click("#llm-bar button");
+  await page.fill("#llm-key", MGMT_KEY);
+  await page.click("#llm-key-ok");
+  const MGMT = "This is a management key. Create a normal API key with a credit limit instead.";
+  st = await autoplay(async () => (await page.textContent("#llm-bar")).includes(MGMT));
+  check(!/User not found/.test(await page.textContent("#llm-bar")), "the bar shows OpenRouter's raw error for a management key");
+  callsWhenStopped = mock.calls;
+  await page.click("#llm-bar button");
+  check((await page.textContent("#llm-key-problem")) === MGMT && await page.locator("#llm-key-problem").isVisible(), "the key field does not say it is a management key");
+  await shot("llm-5-management-key.png");
   await page.fill("#llm-key", KEY2);
+  check(!(await page.locator("#llm-key-problem").isVisible()), "the management key message stays after a new key is typed");
   await page.click("#llm-key-ok");
   st = await autoplay(async () => mock.calls > callsWhenStopped);
   check(!/LLM calls stopped/.test(await page.textContent("#llm-bar")), "calls did not resume with a new key");
@@ -282,14 +306,16 @@ try {
   await page.goto(`${origin}/?daily=1&llm=1`);
   await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
   check(!(await play()).seats.includes("llm"), "?daily=1&llm=1 seated an LLM");
-  // A shared link to an LLM game opens it with ?llm=1 (and without it, the default table).
-  await page.goto(`${origin}/?seed=9&seats=you,llm:anthropic/claude-opus-5.5,heuristic&llm=1`);
-  await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
-  check((await play()).seats.join() === "human,llm,heuristic", "a link with an LLM seat did not open it");
-  await page.evaluate(() => localStorage.clear());
-  await page.goto(`${origin}/?seed=9&seats=you,llm:anthropic/claude-opus-5.5,heuristic`);
-  await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
-  check(!(await play()).seats.includes("llm") && (await play()).llm === null, "an LLM seat without ?llm=1");
+  // A shared link to an LLM game opens it and asks for the key (links with the old &llm=1 too).
+  for (const extra of ["", "&llm=1"]) {
+    await page.evaluate(() => localStorage.clear());
+    const calls = mock.calls;
+    await page.goto(`${origin}/?seed=9&seats=you,llm:anthropic/claude-opus-5.5,heuristic${extra}`);
+    await page.waitForFunction(() => window.__play !== undefined, null, { timeout: 15_000 });
+    check((await play()).seats.join() === "human,llm,heuristic", `a link with an LLM seat${extra} did not open it`);
+    check(await page.locator("#llm-key-dialog").evaluate((d) => d.open), `a link with an LLM seat${extra} does not ask for the key`);
+    check(mock.calls === calls, "a call was made without a key");
+  }
 } catch (e) {
   problems.push(`test crashed: ${e.stack ?? e}`);
 } finally {
@@ -301,7 +327,7 @@ try {
     const headers = await r.allHeaders().catch(() => r.headers());
     const body = r.postData() ?? "";
     const toOpenRouter = url.origin === "https://openrouter.ai";
-    for (const k of [KEY, KEY2, OLD_KEY]) {
+    for (const k of [KEY, KEY2, OLD_KEY, MGMT_KEY]) {
       if (r.url().includes(k)) problems.push(`the key is in a URL: ${url.origin}${url.pathname}`);
       if (body.includes(k)) problems.push(`the key is in a request body to ${url.origin}`);
       for (const [h, v] of Object.entries(headers)) {
