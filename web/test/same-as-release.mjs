@@ -102,7 +102,15 @@ async function record(origin, scenario, device) {
       const html = await page.evaluate(() => document.documentElement.outerHTML);
       const storage = await page.evaluate(() => JSON.stringify(Object.entries(localStorage).sort()));
       const state = await page.evaluate(() => JSON.stringify({ keys: Object.keys(window.__play).sort(), moves: window.__play.game.moves }));
-      points.push({ name, png: await page.screenshot({ fullPage: true }), html, storage, state });
+      // a checkpoint is taken once the page has stopped painting: two screenshots in a row the same
+      let png = await page.screenshot({ fullPage: true });
+      for (let i = 0; i < 10; i++) {
+        await page.waitForTimeout(250);
+        const again = await page.screenshot({ fullPage: true });
+        if (again.equals(png)) break;
+        png = again;
+      }
+      points.push({ name, png, html, storage, state });
     },
     play: () => page.evaluate(() => {
       const p = window.__play, s = p.game.state;

@@ -75,4 +75,11 @@ jobs:
       - name: Play page the same as v1.1.0 without ?llm=1 (screenshots, HTML, saved games)
         run: |
           git fetch --no-tags --depth=1 origin refs/tags/v1.1.0:refs/tags/v1.1.0
-          npm run test:same -- --tag v1.1.0
+          npm run test:same -- --tag v1.1.0 --out "$RUNNER_TEMP/same-as-release"
+      - name: Keep the differing screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: same-as-release
+          path: ${{ runner.temp }}/same-as-release
+          if-no-files-found: ignore
