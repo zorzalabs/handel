@@ -18,6 +18,13 @@
 
   // --- loading ------------------------------------------------------------------------
 
+  // For Listen mode (listen.js, optional): where the viewer is, and a way to move it.
+  window.HandelViewer = {
+    get url() { return S.url; },
+    show(frame) { pause(); setFrame(frame); selectTab("neg"); },
+  };
+  const tell = (name, detail) => document.dispatchEvent(new CustomEvent("handel:" + name, { detail }));
+
   async function init() {
     try {
       const saved = localStorage.getItem("handel-theme");
@@ -80,6 +87,7 @@
       }
       history.replaceState(null, "", u);
       markActiveCard();
+      tell("replay");
     } catch (e) {
       $("meta-line").textContent = "Could not load " + url + " (" + e.message + "). Serve the viewer folder " +
         "with a local web server, or use Open file.";
@@ -525,6 +533,7 @@
     $("scrubber").value = String(i);
     $("frame-label").textContent = `${i + 1} / ${n}`;
     if (i === n - 1) pause();
+    tell("frame", i);
   }
 
   function play() {
@@ -570,7 +579,7 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
-        try { load(JSON.parse(String(reader.result))); S.url = null; markActiveCard(); } catch (err) { $("meta-line").textContent = "Could not read that file."; }
+        try { load(JSON.parse(String(reader.result))); S.url = null; markActiveCard(); tell("replay"); } catch (err) { $("meta-line").textContent = "Could not read that file."; }
       };
       reader.readAsText(file);
     });

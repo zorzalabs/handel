@@ -6,10 +6,13 @@
   "scripts": {
     "build": "esbuild src/index.ts --bundle --format=esm --target=es2022 --outfile=dist/handel.mjs",
     "build:play": "node scripts/build-play.mjs",
+    "build:listen": "node scripts/build-listen.mjs",
+    "serve:viewer": "node scripts/serve-viewer.mjs",
     "typecheck": "tsc -p .",
     "test": "node --test test/*.test.mjs",
     "test:play": "node test/play-page.mjs",
     "test:llm": "node test/play-llm.mjs",
+    "test:listen": "node test/listen-page.mjs",
     "test:same": "node test/same-as-release.mjs",
     "check-site": "node check-site.mjs",
     "parity:policy": "node parity/policy-parity.mjs public/models/handel_rl_final.bin",
