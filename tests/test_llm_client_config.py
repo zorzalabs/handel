@@ -1,4 +1,5 @@
 import json
+import tomllib
 from pathlib import Path
 
 import httpx
@@ -9,8 +10,19 @@ from handel.engine.state import GameConfig
 from handel.llm import LLMAgent, LLMError, OpenRouterClient, OptionPickerClient, Price
 from handel.llm.client import OPENROUTER_URL
 from handel.play import play_one
+from handel.tournament import parse_tournament
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / "configs").glob("*.toml")), ids=lambda p: p.name)
+def test_every_config_loads(path):
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
+    if "tournament" in raw:
+        parse_tournament(raw, name=path.stem)
+    else:
+        load_config(path)
 
 
 def _ok(content='{"action": "buy"}', usage=None):
