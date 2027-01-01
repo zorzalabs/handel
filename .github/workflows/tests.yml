@@ -51,6 +51,7 @@ jobs:
           npm run typecheck
           npm run build
           npm run build:play
+          npm run build:listen
       - name: Record reference data with Python
         run: |
           uv run python -m handel.rl.web_export states ../models/handel_rl_final.pt "$RUNNER_TEMP/parity/states.json.gz"
@@ -62,7 +63,7 @@ jobs:
         run: npm run parity:games -- "$RUNNER_TEMP/parity/games.json.gz"
       - name: LLM player parity (Node, same prompts and moves as Python)
         run: npm run parity:llm -- "$RUNNER_TEMP/parity/llm-games.json.gz"
-      - name: Play page model (Node)
+      - name: Play page model and Listen mode's order (Node)
         run: npm test
       - name: Policy and game parity (Chromium, in a Web Worker)
         run: |
@@ -72,6 +73,8 @@ jobs:
         run: npm run test:play
       - name: Play page with LLM opponents (Chromium, OpenRouter mocked, the key checked in every request)
         run: npm run test:llm
+      - name: Listen mode of the replay viewer (Chromium, the recorded voices)
+        run: npm run test:listen
       - name: Play page the same as v1.2.0 (screenshots, HTML, saved games)
         run: |
           git fetch --no-tags --depth=1 origin refs/tags/v1.2.0:refs/tags/v1.2.0
