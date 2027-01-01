@@ -1,0 +1,345 @@
+{
+ "format": "handel-voices/1",
+ "replay": "claude_phase3_seed1.json",
+ "attribution": "elevenlabs.io",
+ "model": "eleven_v4",
+ "voices": {
+  "opus": {
+   "name": "George",
+   "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+   "seat": 0
+  },
+  "sonnet": {
+   "name": "Alice",
+   "voice_id": "Xb7hH8MSUJpSbSDYk0k2",
+   "seat": 1
+  }
+ },
+ "short_rounds": [
+  3,
+  24,
+  29,
+  30
+ ],
+ "ending": {
+  "frame": 272,
+  "round": 34,
+  "text": "Sonnet goes bankrupt in round 34. Haiku wins the game."
+ },
+ "lines": [
+  {
+   "id": "01-opus",
+   "speaker": "opus",
+   "round": 3,
+   "frame": 17,
+   "kind": "propose",
+   "text": "Kielce is worth little to you alone. 200 fl cash, nearly double its price.",
+   "spoken": "Kielce is worth little to you alone. 200 florins cash, nearly double its price.",
+   "audio": "kielce/01-opus.mp3",
+   "seconds": 6.38
+  },
+  {
+   "id": "02-sonnet",
+   "speaker": "sonnet",
+   "round": 3,
+   "frame": 18,
+   "kind": "reject",
+   "text": "Handing over a complete color set is worth far more than 200 fl. I'm not selling Kielce.",
+   "spoken": "Handing over a complete color set is worth far more than 200 florins. I'm not selling Kielce.",
+   "audio": "kielce/02-sonnet.mp3",
+   "seconds": 6.8
+  },
+  {
+   "id": "03-opus",
+   "speaker": "opus",
+   "round": 4,
+   "frame": 25,
+   "kind": "propose",
+   "text": "Groningen gives you 2 of 3 Tulp (pricier group) plus 50 fl for Kielce. Fair swap toward sets for both of us.",
+   "spoken": "Groningen gives you 2 of 3 Tulp (pricier group) plus 50 florins for Kielce. Fair swap toward sets for both of us.",
+   "audio": "kielce/03-opus.mp3",
+   "seconds": 8.86
+  },
+  {
+   "id": "04-sonnet",
+   "speaker": "sonnet",
+   "round": 4,
+   "frame": 26,
+   "kind": "reject",
+   "text": "Not selling Kielce; giving you the full Polder set for one Tulp street isn't a fair swap.",
+   "spoken": "Not selling Kielce; giving you the full Polder set for one Tulp street isn't a fair swap.",
+   "audio": "kielce/04-sonnet.mp3",
+   "seconds": 6.46
+  },
+  {
+   "id": "05-opus",
+   "speaker": "opus",
+   "round": 6,
+   "frame": 40,
+   "kind": "propose",
+   "text": "Groningen plus 100 fl for Kielce. That puts you at 2 of 3 Tulp, a pricier group than Polder, and it's my best offer.",
+   "spoken": "Groningen plus 100 florins for Kielce. That puts you at 2 of 3 Tulp, a pricier group than Polder, and it's my best offer.",
+   "audio": "kielce/05-opus.mp3",
+   "seconds": 9.36
+  },
+  {
+   "id": "06-sonnet",
+   "speaker": "sonnet",
+   "round": 6,
+   "frame": 41,
+   "kind": "reject",
+   "text": "Not selling Kielce. Handing over the full Polder set for Groningen and 100 fl doesn't work for me.",
+   "spoken": "Not selling Kielce. Handing over the full Polder set for Groningen and 100 florins doesn't work for me.",
+   "audio": "kielce/06-sonnet.mp3",
+   "seconds": 7.5
+  },
+  {
+   "id": "07-opus",
+   "speaker": "opus",
+   "round": 7,
+   "frame": 49,
+   "kind": "propose",
+   "text": "Two properties plus 50 fl for one: Groningen gets you 2 of 3 Tulp, and the waterworks earns rent right away. That's about 350 fl of value for a 110 fl street.",
+   "spoken": "Two properties plus 50 florins for one: Groningen gets you 2 of 3 Tulp, and the waterworks earns rent right away. That's about 350 florins of value for a 110 florin street.",
+   "audio": "kielce/07-opus.mp3",
+   "seconds": 13.98
+  },
+  {
+   "id": "08-sonnet",
+   "speaker": "sonnet",
+   "round": 7,
+   "frame": 50,
+   "kind": "reject",
+   "text": "Not selling Kielce; handing over the full Polder set isn't worth it to me.",
+   "spoken": "Not selling Kielce; handing over the full Polder set isn't worth it to me.",
+   "audio": "kielce/08-sonnet.mp3",
+   "seconds": 5.1
+  },
+  {
+   "id": "09-opus",
+   "speaker": "opus",
+   "round": 11,
+   "frame": 75,
+   "kind": "propose",
+   "text": "Groningen pairs with your Lublin for 2 of 3 Tulp. It's a pricier group than Polder. A straight swap that helps us both.",
+   "spoken": "Groningen pairs with your Lublin for 2 of 3 Tulp. It's a pricier group than Polder. A straight swap that helps us both.",
+   "audio": "kielce/09-opus.mp3",
+   "seconds": 8.16
+  },
+  {
+   "id": "10-sonnet",
+   "speaker": "sonnet",
+   "round": 11,
+   "frame": 76,
+   "kind": "reject",
+   "text": "Not selling Kielce. Handing over the full Polder set for one Tulp street doesn't work for me.",
+   "spoken": "Not selling Kielce. Handing over the full Polder set for one Tulp street doesn't work for me.",
+   "audio": "kielce/10-sonnet.mp3",
+   "seconds": 6.56
+  },
+  {
+   "id": "11-opus",
+   "speaker": "opus",
+   "round": 12,
+   "frame": 81,
+   "kind": "propose",
+   "text": "Straight cash: 250 fl for Kielce, more than double its price. That cash can go straight into houses on your own sets.",
+   "spoken": "Straight cash: 250 florins for Kielce, more than double its price. That cash can go straight into houses on your own sets.",
+   "audio": "kielce/11-opus.mp3",
+   "seconds": 9.12
+  },
+  {
+   "id": "12-sonnet",
+   "speaker": "sonnet",
+   "round": 12,
+   "frame": 82,
+   "kind": "reject",
+   "text": "Not selling Kielce; handing P0 the full Polder set isn't worth it for 250 fl.",
+   "spoken": "Not selling Kielce; handing Opus the full Polder set isn't worth it for 250 florins.",
+   "audio": "kielce/12-sonnet.mp3",
+   "seconds": 7.03
+  },
+  {
+   "id": "13-opus",
+   "speaker": "opus",
+   "round": 20,
+   "frame": 150,
+   "kind": "propose",
+   "text": "Groningen plus 100 fl for Kielce. That gives you 2 of 3 Tulp next to Lublin, plus cash to build.",
+   "spoken": "Groningen plus 100 florins for Kielce. That gives you 2 of 3 Tulp next to Lublin, plus cash to build.",
+   "audio": "kielce/13-opus.mp3",
+   "seconds": 7.84
+  },
+  {
+   "id": "14-sonnet",
+   "speaker": "sonnet",
+   "round": 20,
+   "frame": 151,
+   "kind": "reject",
+   "text": "Not selling Kielce; it would hand P0 the full Polder set, and Tulp still needs Toruń from P2.",
+   "spoken": "Not selling Kielce; it would hand Opus the full Polder set, and Tulp still needs Toruń from Haiku.",
+   "audio": "kielce/14-sonnet.mp3",
+   "seconds": 7.11
+  },
+  {
+   "id": "15-opus",
+   "speaker": "opus",
+   "round": 21,
+   "frame": 158,
+   "kind": "propose",
+   "text": "Groningen plus 150 fl for Kielce. Groningen gives you 2 of 3 Tulp next to Lublin, and the cash covers houses there.",
+   "spoken": "Groningen plus 150 florins for Kielce. Groningen gives you 2 of 3 Tulp next to Lublin, and the cash covers houses there.",
+   "audio": "kielce/15-opus.mp3",
+   "seconds": 9.02
+  },
+  {
+   "id": "16-sonnet",
+   "speaker": "sonnet",
+   "round": 21,
+   "frame": 159,
+   "kind": "reject",
+   "text": "Not selling Kielce; it completes Polder for P0, and Tulp would still need Toruń from P2.",
+   "spoken": "Not selling Kielce; it completes Polder for Opus, and Tulp would still need Toruń from Haiku.",
+   "audio": "kielce/16-sonnet.mp3",
+   "seconds": 7.03
+  },
+  {
+   "id": "17-opus",
+   "speaker": "opus",
+   "round": 23,
+   "frame": 180,
+   "kind": "propose",
+   "text": "Amsterdam Centraal plus 150 fl for Kielce. That gives you 2 stations and cash to build.",
+   "spoken": "Amsterdam Centraal plus 150 florins for Kielce. That gives you 2 stations and cash to build.",
+   "audio": "kielce/17-opus.mp3",
+   "seconds": 7.35
+  },
+  {
+   "id": "18-sonnet",
+   "speaker": "sonnet",
+   "round": 23,
+   "frame": 181,
+   "kind": "reject",
+   "text": "Not selling Kielce; it would complete Polder for P0, who already dominates the board.",
+   "spoken": "Not selling Kielce; it would complete Polder for Opus, who already dominates the board.",
+   "audio": "kielce/18-sonnet.mp3",
+   "seconds": 6.14
+  },
+  {
+   "id": "19-opus",
+   "speaker": "opus",
+   "round": 24,
+   "frame": 187,
+   "kind": "propose",
+   "text": "Final big offer: Wodociągi Wisła plus 250 fl for Kielce. That's a strong cash boost for building your Kaas and Tulp plans.",
+   "spoken": "Final big offer: Wodociągi Wisła plus 250 florins for Kielce. That's a strong cash boost for building your Kaas and Tulp plans.",
+   "audio": "kielce/19-opus.mp3",
+   "seconds": 9.98
+  },
+  {
+   "id": "20-sonnet",
+   "speaker": "sonnet",
+   "round": 24,
+   "frame": 188,
+   "kind": "reject",
+   "text": "Not selling Kielce; Polder would give P0 a full set and even more dominance.",
+   "spoken": "Not selling Kielce; Polder would give Opus a full set and even more dominance.",
+   "audio": "kielce/20-sonnet.mp3",
+   "seconds": 5.99
+  },
+  {
+   "id": "21-opus",
+   "speaker": "opus",
+   "round": 28,
+   "frame": 213,
+   "kind": "propose",
+   "text": "Amsterdam Centraal plus 300 fl for Kielce. You're low on cash; this funds houses on Kaas if you get Gdańsk, and the station pairs with Utrecht Centraal.",
+   "spoken": "Amsterdam Centraal plus 300 florins for Kielce. You're low on cash; this funds houses on Kaas if you get Gdańsk, and the station pairs with Utrecht Centraal.",
+   "audio": "kielce/21-opus.mp3",
+   "seconds": 11.11,
+   "promises": [
+    "I will not build on Polder for 3 rounds"
+   ]
+  },
+  {
+   "id": "22-sonnet",
+   "speaker": "sonnet",
+   "round": 28,
+   "frame": 214,
+   "kind": "reject",
+   "text": "Not selling Kielce; it would complete Polder for P0, who already dominates the board.",
+   "spoken": "Not selling Kielce; it would complete Polder for Opus, who already dominates the board.",
+   "audio": "kielce/18-sonnet.mp3",
+   "seconds": 6.14
+  },
+  {
+   "id": "23-opus",
+   "speaker": "opus",
+   "round": 29,
+   "frame": 224,
+   "kind": "propose",
+   "text": "400 fl cash for Kielce. You're at 20 fl, so one bad roll ends your game; this keeps you alive and lets you build.",
+   "spoken": "400 florins cash for Kielce. You're at 20 florins, so one bad roll ends your game; this keeps you alive and lets you build.",
+   "audio": "kielce/23-opus.mp3",
+   "seconds": 9.36,
+   "promises": [
+    "I will not build on Polder for 3 rounds"
+   ]
+  },
+  {
+   "id": "24-sonnet",
+   "speaker": "sonnet",
+   "round": 29,
+   "frame": 225,
+   "kind": "reject",
+   "text": "Not selling Kielce; it would complete Polder for P0.",
+   "spoken": "Not selling Kielce; it would complete Polder for Opus.",
+   "audio": "kielce/24-sonnet.mp3",
+   "seconds": 4.24
+  },
+  {
+   "id": "25-opus",
+   "speaker": "opus",
+   "round": 30,
+   "frame": 233,
+   "kind": "propose",
+   "text": "You have 0 cash; any rent could bankrupt you. Amsterdam Centraal plus 250 fl for Kielce keeps you alive, and the station pairs with your Utrecht Centraal.",
+   "spoken": "You have 0 cash; any rent could bankrupt you. Amsterdam Centraal plus 250 florins for Kielce keeps you alive, and the station pairs with your Utrecht Centraal.",
+   "audio": "kielce/25-opus.mp3",
+   "seconds": 11.92
+  },
+  {
+   "id": "26-sonnet",
+   "speaker": "sonnet",
+   "round": 30,
+   "frame": 234,
+   "kind": "reject",
+   "text": "Not selling Kielce; it would complete Polder for P0.",
+   "spoken": "Not selling Kielce; it would complete Polder for Opus.",
+   "audio": "kielce/24-sonnet.mp3",
+   "seconds": 4.24
+  },
+  {
+   "id": "27-opus",
+   "speaker": "opus",
+   "round": 33,
+   "frame": 264,
+   "kind": "propose",
+   "text": "Wodociągi Wisła plus 100 fl for Kielce. You get a rent earner and cash to unmortgage Kaas.",
+   "spoken": "Wodociągi Wisła plus 100 florins for Kielce. You get a rent earner and cash to unmortgage Kaas.",
+   "audio": "kielce/27-opus.mp3",
+   "seconds": 7.35
+  },
+  {
+   "id": "28-sonnet",
+   "speaker": "sonnet",
+   "round": 33,
+   "frame": 265,
+   "kind": "reject",
+   "text": "Not selling Kielce; it would complete Polder for P0, who already dominates the board.",
+   "spoken": "Not selling Kielce; it would complete Polder for Opus, who already dominates the board.",
+   "audio": "kielce/18-sonnet.mp3",
+   "seconds": 6.14
+  }
+ ]
+}
