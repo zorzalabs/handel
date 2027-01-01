@@ -31,11 +31,12 @@ jobs:
           node-version: "26"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Build the play page (TypeScript bundle, not committed)
+      - name: Build the play page and Listen mode (TypeScript bundles, not committed)
         working-directory: web
         run: |
           npm ci
           npm run build:play
+          npm run build:listen
       - name: Build site
         run: python3 scripts/build_pages.py _site
       - uses: actions/configure-pages@v6

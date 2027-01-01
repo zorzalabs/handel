@@ -7,7 +7,7 @@
 // Checks: no console errors, page errors or failed requests; the social preview image and the
 // Open Graph tags; the picker lists every showcase game; every game loads, steps forward and
 // shows its players; games with an RL seat show the RL agent's options in the Reasoning tab; the link
-// to the play page, which must load (the RL agent's weights included), show its intro, carry its own
+// to the play page; Listen mode's buttons and voice files; the play page, which must load (the RL agent's weights included), show its intro, carry its own
 // Open Graph tags and preview image, open a daily challenge by its link, and link back.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -20,10 +20,11 @@ import { chromium } from "playwright";
 const repo = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const site = mkdtempSync(join(tmpdir(), "handel-site-"));
 execFileSync(process.execPath, [join(repo, "web", "scripts", "build-play.mjs")], { stdio: "inherit" });
+execFileSync(process.execPath, [join(repo, "web", "scripts", "build-listen.mjs")], { stdio: "inherit" });
 execFileSync("python3", [join(repo, "scripts", "build_pages.py"), site], { stdio: "inherit" });
 const showcase = JSON.parse(readFileSync(join(site, "replays", "showcase.json"), "utf8"));
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".mp3": "audio/mpeg",
   ".bin": "application/octet-stream" };
 const server = createServer((req, res) => {
   let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
@@ -72,6 +73,14 @@ try {
   await tab.click('.footnote a[href="../"]');
   await tab.waitForFunction(() => !/^Loading/.test(document.getElementById("meta-line").textContent), null, { timeout: 15000 });
   check(new URL(tab.url()).pathname === "/", "the play page does not link back to the replays");
+
+  // Listen mode: the buttons appear on the replay that has voices, and its files are served
+  await tab.goto(`${base}?game=kielce`);
+  await tab.waitForSelector(".listen-start:not([hidden])", { timeout: 15000 });
+  const voices = await (await tab.request.get(base + "voices/kielce.json")).json();
+  for (const file of new Set(voices.lines.map((x) => x.audio))) {
+    check((await tab.request.get(base + "voices/" + file)).ok(), `voices/${file} is not served`);
+  }
 
   // Every showcase game
   for (const g of showcase) {
