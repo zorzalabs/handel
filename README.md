@@ -95,6 +95,9 @@ complete a set, and asks Sonnet for it 14 times.
 >
 > Claude Sonnet 5.5, same round. It goes bankrupt four rounds later, still holding Kielce.
 
+You can also hear this argument: open the replay and press **Listen** ([how it works](#listen-mode)).
+The AI voices were made with [elevenlabs.io](https://elevenlabs.io).
+
 *Handel* means "trade" in both Polish and Dutch. The board is an original 40-space circuit of
 11 Polish and 11 Dutch cities, with its own prices, rents and cards, and the currency is the
 florin (fl). Players buy, build, go to jail, mortgage, and above all **trade with each other**:
@@ -222,6 +225,31 @@ Some behaviours repeat across games:
 * Where the answer is usually no, the agent proposes too often. A refusal costs nothing in the
   game, but against LLM players every proposal is a paid API call.
 
+## Listen mode
+
+The replay [Sonnet won't sell](https://zorzalabs.github.io/handel/?game=kielce) has voices: press
+**Listen** for the one-minute version, or **Hear all 14 offers**. The board follows each line, and the
+captions show what the models wrote, word for word. AI voices made with [elevenlabs.io](https://elevenlabs.io)
+(free plan, non-commercial use only: the MIT licence of this repository does not cover the audio files).
+
+* `scripts/make_voices.py` takes the lines from the replay and has ElevenLabs read each of them once. The mp3
+  files and a list that ties each line to its replay frame are in `viewer/voices/`.
+* `web/src/listen/` is the player. It only plays those files: the website never calls ElevenLabs and has no key.
+
+To regenerate the audio, put `ELEVENLABS_API_KEY` in `.env` and choose the voices in `CANDIDATES` and
+`CHOSEN` in the script (the two used here, George and Alice, are old default voices that ElevenLabs is
+switching off in 2027). Then:
+
+```bash
+python3 scripts/make_voices.py script         # the lines and their character count, free
+python3 scripts/make_voices.py voices --try   # which voices your account can use
+python3 scripts/make_voices.py generate       # prints the cost first, stops above 6,000 characters in total
+python3 scripts/make_voices.py check          # every line has its audio, free
+(cd web && npm ci && npm run build:listen && npm run serve:viewer)   # listen to the result
+```
+
+Lines are cached by text, voice and model in `runs/voices/`, so nothing is paid for twice.
+
 ## Quick start
 
 Needs Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -232,6 +260,7 @@ uv run pytest -m "not slow"          # fast tests (all of them: uv run pytest)
 
 # watch recorded games in the browser
 python3 -m http.server 8765 --directory viewer      # then open http://localhost:8765
+(cd web && npm ci && npm run build:listen)          # optional: adds the Listen buttons
 
 # the RL agent
 uv run handel-play configs/rl_vs_bots.toml --seed 1               # play it against 3 heuristic bots
@@ -274,7 +303,7 @@ src/handel/
   export.py     game record to replay for the viewer
 configs/        play and tournament configs; configs/rl/ for training
 models/         trained RL checkpoints
-viewer/         static replay viewer and recorded games
+viewer/         static replay viewer, recorded games and voices
 notebooks/      analysis notebooks that rebuild the charts
 docs/           RL results write-up, benchmark details, charts
 tests/          470+ tests

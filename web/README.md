@@ -17,6 +17,9 @@ dice, cards and decisions, and the RL agent picks the same moves.
   saved in the browser as seed + seats + your moves.
 * `src/llm/`: the LLM player (`handel/llm`), with the same prompts, reply parsing, retries and
   negotiation format, calling OpenRouter from the browser with the player's own key (`client.ts`)
+* `src/listen/`: Listen mode of the replay viewer. `playlist.ts` picks the lines, `player.ts` plays them in
+  order (both tested in Node), `main.ts` is the page part. `npm run build:listen` bundles them into
+  `viewer/listen.js` (not committed)
 * `src/engine/rollout.ts`: Monte Carlo win probabilities, the method behind the replay site's chart
   (`handel/fairvalue.py`); the chart itself is `viewer/winchart.js`, shared by both pages
 * `parity/`: the checks against Python (below), and a bare test page that runs them in a Web Worker
@@ -24,6 +27,15 @@ dice, cards and decisions, and the RL agent picks the same moves.
   `scripts/build-play.mjs`, then `scripts/build_pages.py`), in headless Chromium
 * `scripts/make-play-preview.mjs`: the play page's social preview image (`docs/play-preview.png`), from a
   screenshot the page test takes
+
+## Listen mode
+
+```bash
+cd web && npm run build:listen               # -> ../viewer/listen.js
+npm run serve:viewer                         # the viewer, also for a phone on the same Wi-Fi
+npm run test:listen                          # both versions, phone sizes and missing files in headless
+                                             # Chromium (add `-- webkit` for Safari's engine)
+```
 
 ## The play page
 
